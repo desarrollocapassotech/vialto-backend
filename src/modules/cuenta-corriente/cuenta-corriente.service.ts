@@ -258,6 +258,12 @@ export class CuentaCorrienteService {
             manual: true,
             anulacionCae: true,
             notaCreditoUrl: true,
+            // Columna Viaje (pedido de LSF, nov 2026).
+            viajes: {
+              where: { tenantId },
+              orderBy: { createdAt: 'asc' },
+              select: { numero: true, numeroIdentificacionPersonalizado: true },
+            },
           },
         },
         liquidacion: {
@@ -268,8 +274,17 @@ export class CuentaCorrienteService {
             anulacionMetodo: true,
             anulacionCae: true,
             anulacionManualComprobanteUrl: true,
+            viajes: {
+              where: { tenantId },
+              orderBy: { id: 'asc' },
+              select: {
+                viaje: { select: { numero: true, numeroIdentificacionPersonalizado: true } },
+              },
+            },
           },
         },
+        // Pago al transportista cargado desde un viaje.
+        viaje: { select: { numero: true, numeroIdentificacionPersonalizado: true } },
         // Compra vinculada a viajes (opcional): reparto del neto por viaje.
         viajesCompra: {
           orderBy: { createdAt: 'asc' },
@@ -299,7 +314,22 @@ export class CuentaCorrienteService {
     // "Saldo" de la línea: lo que todavía no se resolvió de ESE movimiento puntual
     // (un cargo, cuánto le falta cobrar/pagar; un pago, cuánto le falta imputar) —
     // no confundir con el saldo acumulado de la cuenta completa.
-    return rows.map(({ imputacionesComoCargo, imputacionesComoPago, factura, liquidacion, viajesCompra, ...m }) => {
+    // Viajes por movimiento (columna Viaje): los de su factura, liquidación o compra, o el
+    // viaje del que salió un pago al transportista. Una anulación toma los del original.
+    const idViaje = (v: { numero: string; numeroIdentificacionPersonalizado: string | null }) =>
+      v.numeroIdentificacionPersonalizado?.trim() || v.numero;
+    const viajesDeFila = (r: (typeof rows)[number]): string[] => {
+      const ids = [
+        ...(r.factura?.viajes ?? []).map(idViaje),
+        ...(r.liquidacion?.viajes ?? []).map((lv) => idViaje(lv.viaje)),
+        ...r.viajesCompra.map((vc) => idViaje(vc.viaje)),
+      ];
+      if (ids.length === 0 && r.viaje) ids.push(idViaje(r.viaje));
+      return [...new Set(ids)];
+    };
+    const viajesPorId = new Map(rows.map((r) => [r.id, viajesDeFila(r)]));
+
+    return rows.map(({ imputacionesComoCargo, imputacionesComoPago, factura, liquidacion, viajesCompra, viaje: _viaje, ...m }) => {
       const imputado =
         m.tipo === 'cargo'
           ? imputacionesComoCargo.reduce((s, i) => s + i.importe, 0)
@@ -327,8 +357,16 @@ export class CuentaCorrienteService {
           facturasConArca && !factura?.manual,
         ),
         vencimientoEditable: this.vencimientoEditable(m),
-        facturaComprobantes: factura,
-        liquidacionComprobantes: liquidacion,
+        viajesReferencia:
+          (viajesPorId.get(m.id) ?? []).length > 0 || !m.anulaMovimientoId
+            ? (viajesPorId.get(m.id) ?? [])
+            : (viajesPorId.get(m.anulaMovimientoId) ?? []),
+        facturaComprobantes: factura
+          ? (({ viajes: _v, ...resto }) => resto)(factura)
+          : null,
+        liquidacionComprobantes: liquidacion
+          ? (({ viajes: _v, ...resto }) => resto)(liquidacion)
+          : null,
         viajesCompra: viajesCompra.map(({ viajeId, importe, viaje }) => ({
           viajeId,
           importe: roundMoney2(importe),

@@ -3,6 +3,8 @@ import {
   correspondeAutoFinalizarViaje,
   evaluarValorizacionViaje,
   resolverEtapaAutomaticaViaje,
+  validarViajeParaFacturar,
+  validarViajeParaLiquidar,
 } from "./viaje-valorizacion.util";
 
 function test(name: string, fn: () => void) {
@@ -102,6 +104,88 @@ test("viaje multi-cliente con cliente adicional sin monto queda valorizado parci
   assert.equal(res.estado, "parcial");
   assert.equal(res.valorizado, false);
   assert.equal(res.faltaCliente, true);
+});
+
+test("viaje no finalizado con monto cliente se puede facturar", () => {
+  for (const etapa of ["pendiente", "en_curso"]) {
+    assert.equal(
+      validarViajeParaFacturar({
+        numero: "V-001",
+        etapa,
+        monto: 150000,
+      }),
+      null,
+    );
+  }
+});
+
+test("viaje no finalizado con monto transportista se puede liquidar", () => {
+  for (const etapa of ["pendiente", "en_curso"]) {
+    assert.equal(
+      validarViajeParaLiquidar({
+        numero: "V-002",
+        etapa,
+        precioTransportistaExterno: 120000,
+      }),
+      null,
+    );
+  }
+});
+
+test("viaje finalizado con montos sigue pudiéndose facturar y liquidar", () => {
+  const viaje = {
+    numero: "V-003",
+    etapa: "finalizado",
+    monto: 200000,
+    precioTransportistaExterno: 150000,
+  };
+  assert.equal(validarViajeParaFacturar(viaje), null);
+  assert.equal(validarViajeParaLiquidar(viaje), null);
+});
+
+test("viaje sin montos no se puede facturar ni liquidar", () => {
+  const sinMontos = {
+    numero: "V-004",
+    etapa: "en_curso",
+    monto: null,
+    precioTransportistaExterno: 0,
+  };
+  assert.match(validarViajeParaFacturar(sinMontos) ?? "", /falta cargar el monto del cliente/);
+  assert.match(validarViajeParaLiquidar(sinMontos) ?? "", /falta cargar el monto del transportista/);
+});
+
+test("facturar y liquidar son independientes según los montos cargados", () => {
+  const soloCliente = {
+    numero: "V-005",
+    etapa: "pendiente",
+    cantidadFactura: 10,
+    precioUnitarioFactura: 5000,
+    precioTransportistaExterno: null,
+  };
+  assert.equal(validarViajeParaFacturar(soloCliente), null);
+  assert.match(validarViajeParaLiquidar(soloCliente) ?? "", /falta cargar el monto del transportista/);
+
+  const soloTransporte = {
+    numero: "V-006",
+    etapa: "en_curso",
+    monto: null,
+    cantidadTransportista: 10,
+    precioUnitarioTransportista: 4000,
+  };
+  assert.match(validarViajeParaFacturar(soloTransporte) ?? "", /falta cargar el monto del cliente/);
+  assert.equal(validarViajeParaLiquidar(soloTransporte), null);
+});
+
+test("viaje cancelado no se puede facturar ni liquidar aunque tenga montos", () => {
+  const cancelado = {
+    numero: "V-007",
+    numeroIdentificacionPersonalizado: "CTG-777",
+    etapa: "cancelado",
+    monto: 100000,
+    precioTransportistaExterno: 80000,
+  };
+  assert.match(validarViajeParaFacturar(cancelado) ?? "", /CTG-777.*cancelado/);
+  assert.match(validarViajeParaLiquidar(cancelado) ?? "", /CTG-777.*cancelado/);
 });
 
 test("viaje de terceros sin montos con solo factura queda valorizado parcial", () => {

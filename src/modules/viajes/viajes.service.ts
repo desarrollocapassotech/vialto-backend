@@ -33,7 +33,10 @@ import {
   VIAJE_INCLUDE_VEHICULOS_INCLUDE,
   type ViajeConVehiculosViaje,
 } from "./viaje-vehiculos.helper";
-import { evaluarValorizacionViaje } from "./viaje-valorizacion.util";
+import {
+  evaluarValorizacionViaje,
+  resolverEtapaAutomaticaViaje,
+} from "./viaje-valorizacion.util";
 import { resolverMontoInput } from "./viaje-montos.util";
 import {
   assertClientesDelViaje,
@@ -384,6 +387,19 @@ export class ViajesService {
       "viajes",
       "edicion_viaje",
       "precioTransportistaIvaIncluidoPct",
+    );
+  }
+
+  /**
+   * Indica si la empresa tiene activado el seguimiento de valorización (`valorizacion`).
+   * Gobierna cuándo los viajes se finalizan automáticamente por fechas/montos.
+   */
+  private valorizacionHabilitada(tenantId: string): Promise<boolean> {
+    return this.tenantFieldConfig.isCampoVisible(
+      tenantId,
+      "viajes",
+      "detalle_viaje",
+      "valorizacion",
     );
   }
 
@@ -1671,6 +1687,31 @@ export class ViajesService {
     const destinosNorm = resolveDestinosParaCreate(dto);
     const destinoFinal = ultimoDestinoEtiqueta(destinosNorm);
 
+    const fechaCargaDate = new Date(dto.fechaCarga);
+    const fechaDescargaDate = dto.fechaDescarga ? new Date(dto.fechaDescarga) : null;
+    const mostrarValorizado = await this.valorizacionHabilitada(tenantId);
+    const valorizacionCreate = evaluarValorizacionViaje({
+      monto,
+      cantidadFactura: dto.cantidadFactura,
+      precioUnitarioFactura: dto.precioUnitarioFactura,
+      transportistaId: refs.transportistaId,
+      transportistaEfectivoId: refs.transportistaEfectivoId,
+      precioTransportistaExterno,
+      cantidadTransportista: dto.cantidadTransportista,
+      precioUnitarioTransportista: dto.precioUnitarioTransportista,
+      clientesViaje: clientesNorm,
+    });
+    const ahoraCreate = new Date();
+    const etapaInicial = resolverEtapaAutomaticaViaje({
+      etapaActual: etapa,
+      mostrarValorizado,
+      valorizado: valorizacionCreate.valorizado,
+      fechaCarga: fechaCargaDate,
+      fechaDescarga: fechaDescargaDate,
+      etapaManual: false,
+      ahora: ahoraCreate,
+    });
+
     try {
       const creado = await this.prisma.$transaction(async (tx) => {
         const data: Prisma.ViajeUncheckedCreateInput = {
@@ -1679,15 +1720,17 @@ export class ViajesService {
           numeroIdentificacionPersonalizado:
             dto.numeroIdentificacionPersonalizado?.trim() || null,
           idPropio2: dto.idPropio2?.trim() || null,
-          etapa,
+          etapa: etapaInicial,
+          etapaManual: false,
+          fechaFinalizado: esEtapaFinal(etapaInicial) ? ahoraCreate : null,
           clienteId: dto.clienteId,
           transportistaId: refs.transportistaId,
           transportistaEfectivoId: refs.transportistaEfectivoId,
           choferId: refs.choferId,
           origen: dto.origen ?? null,
           destino: destinoFinal,
-          fechaCarga: new Date(dto.fechaCarga),
-          fechaDescarga: dto.fechaDescarga ? new Date(dto.fechaDescarga) : null,
+          fechaCarga: fechaCargaDate,
+          fechaDescarga: fechaDescargaDate,
           detalleCarga: dto.detalleCarga ?? null,
           kmRecorridos: dto.kmRecorridos ?? null,
           litrosConsumidos: dto.litrosConsumidos ?? null,
@@ -2029,17 +2072,23 @@ export class ViajesService {
         ? String(current.etapa)
         : "pendiente",
     );
-    let etapaSiguiente =
+    const etapaSolicitada =
       dto.etapa != null && String(dto.etapa).trim() !== ""
         ? this.parseEtapaViaje(String(dto.etapa))
-        : etapaActual;
+        : undefined;
+    const cambioManualDeEtapa =
+      etapaSolicitada !== undefined && etapaSolicitada !== etapaActual;
+
+    const etapaManualActual = Boolean((current as any).etapaManual);
+    let etapaManualSiguiente = etapaManualActual;
+    let etapaSiguiente = etapaSolicitada ?? etapaActual;
 
     const ahora = new Date();
     if (etapaSiguiente === "pendiente" && (fcResolved <= ahora || (fdResolved && fdResolved <= ahora))) {
       etapaSiguiente = "en_curso";
     }
 
-    // VTO-431: un viaje facturado o liquidado no se cancela directo — primero se anula
+    // Un viaje facturado o liquidado no se cancela directo — primero se anula
     // (o elimina) la factura/liquidación, y cada paso deja su propia compensación en
     // Cuenta Corriente, sin duplicar.
     if (etapaSiguiente === "cancelado" && etapaActual !== "cancelado") {
@@ -2057,6 +2106,31 @@ export class ViajesService {
       }
     }
 
+    // Si alguien reabre a mano un viaje finalizado, queda marcado como manual
+    // para que las reglas automáticas no lo vuelvan a finalizar solo.
+    if (
+      etapaActual === "finalizado" &&
+      cambioManualDeEtapa &&
+      etapaSolicitada !== "finalizado" &&
+      etapaSolicitada !== "cancelado"
+    ) {
+      etapaManualSiguiente = true;
+    }
+
+    const clientesParaValorizacion =
+      dto.clientes !== undefined
+        ? dto.clientes.map((c) => {
+            const existente = ((current as any).clientesViaje ?? []).find(
+              (cur: any) => cur.clienteId === c.clienteId,
+            );
+            return {
+              ...c,
+              facturaId: existente?.facturaId ?? null,
+              facturacionEstado: existente?.facturacionEstado ?? null,
+            };
+          })
+        : (current as any).clientesViaje;
+
     const valorizacion = evaluarValorizacionViaje({
       monto: montoInput !== undefined ? montoInput : current.monto,
       cantidadFactura:
@@ -2067,6 +2141,8 @@ export class ViajesService {
         dto.precioUnitarioFactura !== undefined
           ? dto.precioUnitarioFactura
           : current.precioUnitarioFactura,
+      facturaId: (current as any).facturaId,
+      facturacionEstado: (current as any).facturacionEstado,
       transportistaId: op.transportistaId,
       transportistaEfectivoId: merged.transportistaEfectivoId,
       precioTransportistaExterno:
@@ -2081,43 +2157,25 @@ export class ViajesService {
         dto.precioUnitarioTransportista !== undefined
           ? dto.precioUnitarioTransportista
           : current.precioUnitarioTransportista,
-      clientesViaje:
-        dto.clientes !== undefined
-          ? dto.clientes
-          : (current as any).clientesViaje,
+      liquidacionEstado: (current as any).liquidacionEstado,
+      liquidacionesViaje: (current as any).liquidacionesViaje,
+      clientesViaje: clientesParaValorizacion,
     });
 
-    // En cuanto el viaje queda valorizado y está en curso (o fecha iniciada),
-    // pasa automáticamente a finalizado sin necesidad de cambiarlo a mano.
-    if (
-      etapaActual !== "finalizado" &&
-      etapaSiguiente !== "cancelado" &&
-      etapaSiguiente === "en_curso" &&
-      valorizacion.valorizado
-    ) {
-      etapaSiguiente = "finalizado";
-    }
-
-    const pasandoAFinalizado =
-      etapaActual !== "finalizado" && etapaSiguiente === "finalizado";
-    if (pasandoAFinalizado) {
-      if (!valorizacion.valorizado) {
-        if (valorizacion.faltaCliente && valorizacion.faltaTransportista) {
-          throw new BadRequestException(
-            "No se puede finalizar el viaje: faltan cargar los montos del cliente y del transportista.",
-          );
-        }
-        if (valorizacion.faltaCliente) {
-          throw new BadRequestException(
-            "No se puede finalizar el viaje: falta cargar el monto del cliente.",
-          );
-        }
-        if (valorizacion.faltaTransportista) {
-          throw new BadRequestException(
-            "No se puede finalizar el viaje: falta cargar el monto del transportista.",
-          );
-        }
-      }
+    // Solo aplica auto-finalización cuando el usuario no cambió manualmente la etapa
+    // y el viaje no fue reabierto a mano (`etapaManual`).
+    // La finalización manual se permite siempre, sin importar fechas, montos ni valorización.
+    if (!cambioManualDeEtapa && !etapaManualSiguiente) {
+      const mostrarValorizado = await this.valorizacionHabilitada(tenantId);
+      etapaSiguiente = resolverEtapaAutomaticaViaje({
+        etapaActual: etapaSiguiente,
+        mostrarValorizado,
+        valorizado: valorizacion.valorizado,
+        fechaCarga: fcResolved,
+        fechaDescarga: fdResolved,
+        etapaManual: etapaManualSiguiente,
+        ahora,
+      });
     }
 
     const data: Prisma.ViajeUpdateInput = {
@@ -2183,6 +2241,7 @@ export class ViajesService {
     }
 
     (data as any).etapa = etapaSiguiente;
+    (data as any).etapaManual = etapaManualSiguiente;
     (data as any).transportistaId = op.transportistaId;
     (data as any).transportistaEfectivoId = merged.transportistaEfectivoId;
     (data as any).choferId = op.choferId;

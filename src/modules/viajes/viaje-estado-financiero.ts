@@ -1,7 +1,101 @@
 import type { Prisma } from '@prisma/client';
 import type { ViajeFacturacionEstado, ViajeLiquidacionEstado } from './viaje-estados';
+import {
+  correspondeAutoFinalizarViaje,
+  evaluarValorizacionViaje,
+} from './viaje-valorizacion.util';
 
 type Tx = Prisma.TransactionClient;
+
+type CamposJson = Record<string, { visible?: boolean }>;
+
+/**
+ * Lee si el tenant tiene activado el seguimiento de valorización (`valorizacion`)
+ * dentro de una transacción Prisma, siguiendo la misma prioridad que TenantFieldConfigService.
+ */
+async function isValorizacionActivaEnTx(tx: Tx, tenantId: string): Promise<boolean> {
+  if (!tx.tenantFieldConfig?.findMany) return false;
+  const rows = await tx.tenantFieldConfig.findMany({
+    where: { tenantId, modulo: 'viajes' },
+    select: { formulario: true, campos: true },
+  });
+  const compartida = rows.find((r) => r.formulario === 'viajes_compartidos');
+  const valorCompartido = (compartida?.campos as CamposJson | undefined)?.valorizacion?.visible;
+  if (typeof valorCompartido === 'boolean') return valorCompartido;
+  for (const form of ['alta_viaje', 'edicion_viaje', 'detalle_viaje']) {
+    const row = rows.find((r) => r.formulario === form);
+    const val = (row?.campos as CamposJson | undefined)?.valorizacion?.visible;
+    if (typeof val === 'boolean') return val;
+  }
+  return false;
+}
+
+/**
+ * Si el tenant tiene "mostrar valorizado" activo y al asociarse una factura o
+ * liquidación el viaje quedó valorizado y ya cumple la fecha correspondiente,
+ * pasa automáticamente a `finalizado` (siempre que no tenga `etapaManual = true`).
+ */
+async function evaluarAutoFinalizacionTrasComprobante(
+  tx: Tx,
+  tenantId: string,
+  viajeId: string,
+): Promise<void> {
+  const mostrarValorizado = await isValorizacionActivaEnTx(tx, tenantId);
+  if (!mostrarValorizado) return;
+
+  const viaje = await tx.viaje.findFirst({
+    where: { id: viajeId, tenantId },
+    select: {
+      id: true,
+      etapa: true,
+      etapaManual: true,
+      fechaCarga: true,
+      fechaDescarga: true,
+      monto: true,
+      cantidadFactura: true,
+      precioUnitarioFactura: true,
+      facturaId: true,
+      facturacionEstado: true,
+      transportistaId: true,
+      transportistaEfectivoId: true,
+      precioTransportistaExterno: true,
+      cantidadTransportista: true,
+      precioUnitarioTransportista: true,
+      liquidacionEstado: true,
+      clientesViaje: {
+        where: { tenantId },
+        select: {
+          monto: true,
+          cantidad: true,
+          precioUnitario: true,
+          facturaId: true,
+          facturacionEstado: true,
+        },
+      },
+    },
+  });
+  if (!viaje || viaje.etapa === 'finalizado' || viaje.etapa === 'cancelado' || viaje.etapaManual) {
+    return;
+  }
+
+  const valorizacion = evaluarValorizacionViaje(viaje);
+  const ahora = new Date();
+  if (
+    correspondeAutoFinalizarViaje({
+      mostrarValorizado: true,
+      valorizado: valorizacion.valorizado,
+      fechaCarga: viaje.fechaCarga,
+      fechaDescarga: viaje.fechaDescarga,
+      etapaManual: viaje.etapaManual,
+      ahora,
+    })
+  ) {
+    await tx.viaje.updateMany({
+      where: { id: viajeId, tenantId, etapaManual: false },
+      data: { etapa: 'finalizado', fechaFinalizado: ahora },
+    });
+  }
+}
 
 /**
  * Mapea el `arcaEstado` de la factura vinculada al indicador de facturación del viaje.
@@ -104,6 +198,7 @@ export async function syncFacturacionEstadoViaje(
     });
   }
 
+  let algunClienteConFactura = false;
   for (const vc of viaje.clientesViaje) {
     const vcCobrado =
       opts.facturaId && opts.facturaId === vc.facturaId && opts.cobrado !== undefined
@@ -117,6 +212,16 @@ export async function syncFacturacionEstadoViaje(
         data: { facturacionEstado: nextVc },
       });
     }
+    if (nextVc !== 'sin_facturar' && nextVc !== 'anulado' && nextVc !== 'error_afip') {
+      algunClienteConFactura = true;
+    }
+  }
+
+  if (
+    (next !== 'sin_facturar' && next !== 'anulado' && next !== 'error_afip') ||
+    algunClienteConFactura
+  ) {
+    await evaluarAutoFinalizacionTrasComprobante(tx, tenantId, viajeId);
   }
 }
 
@@ -182,6 +287,10 @@ export async function syncLiquidacionEstadoViaje(
   const next = mapLiquidacionEstado(elegida?.estado ?? null, tieneArca, elegida?.manual);
   if (next !== viaje.liquidacionEstado) {
     await tx.viaje.update({ where: { id: viajeId }, data: { liquidacionEstado: next } });
+  }
+
+  if (next !== 'sin_liquidar' && next !== 'anulado' && next !== 'error_afip') {
+    await evaluarAutoFinalizacionTrasComprobante(tx, tenantId, viajeId);
   }
 }
 

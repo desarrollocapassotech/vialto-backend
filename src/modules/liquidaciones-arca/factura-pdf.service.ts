@@ -83,7 +83,7 @@ type ViajeParaDetalle = {
   origen?: string | null;
   destino?: string | null;
   observaciones?: string | null;
-  productosViaje?: Array<{ producto: { nombre: string } }>;
+  productosViaje?: Array<{ producto?: { nombre: string } | null }>;
 };
 
 type TenantPdfConfig = {

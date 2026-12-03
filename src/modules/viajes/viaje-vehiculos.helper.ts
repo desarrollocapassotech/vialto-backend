@@ -64,13 +64,104 @@ export async function reemplazarVehiculosDelViaje(
   });
 }
 
+export type ViajeProductoItemNormalizado = {
+  productoId: string | null;
+  cantidad?: number | null;
+  pesoKg?: number | null;
+  pesoTn?: number | null;
+  presentacionId: string | null;
+};
+
+export type NormalizarProductosOpts = {
+  unidadHabilitada: boolean;
+  /** Presentaciones que ya estaban guardadas sin producto en este viaje/cliente (para no trabar ediciones si luego se apagó `unidadCarga`). */
+  legacyPresentacionIdsSinProducto?: ReadonlySet<string>;
+};
+
+export function normalizarYValidarProductoItems(
+  raw:
+    | Array<{
+        productoId?: string | null;
+        cantidad?: number | null;
+        pesoKg?: number | null;
+        pesoTn?: number | null;
+        presentacionId?: string | null;
+      }>
+    | undefined
+    | null,
+  opts: NormalizarProductosOpts,
+): ViajeProductoItemNormalizado[] {
+  if (!raw?.length) return [];
+  const seen = new Set<string>();
+  const out: ViajeProductoItemNormalizado[] = [];
+  for (const item of raw) {
+    const productoId = String(item?.productoId ?? "").trim() || null;
+    const presentacionId = String(item?.presentacionId ?? "").trim() || null;
+    const conservaLegacySinProducto = Boolean(
+      presentacionId && opts.legacyPresentacionIdsSinProducto?.has(presentacionId),
+    );
+    if (!opts.unidadHabilitada && !conservaLegacySinProducto) {
+      if (!productoId) {
+        throw new BadRequestException(
+          "Cada carga debe tener un producto seleccionado.",
+        );
+      }
+    } else if (!productoId && !presentacionId) {
+      throw new BadRequestException(
+        "Cada carga debe tener al menos un producto o una unidad.",
+      );
+    }
+    const key = `${productoId ?? ""}::${presentacionId ?? ""}`;
+    if (seen.has(key)) {
+      throw new BadRequestException(
+        productoId
+          ? "No se puede cargar el mismo producto dos veces con la misma unidad."
+          : "No se puede repetir la misma unidad sin producto en el mismo viaje.",
+      );
+    }
+    seen.add(key);
+    out.push({
+      productoId,
+      cantidad: item.cantidad ?? null,
+      pesoKg: item.pesoKg ?? null,
+      pesoTn: item.pesoTn ?? null,
+      presentacionId,
+    });
+  }
+  return out;
+}
+
+export async function assertPresentacionesDelViaje(
+  db: PrismaService | Prisma.TransactionClient,
+  tenantId: string,
+  presentacionIds: ReadonlyArray<string | null | undefined>,
+): Promise<void> {
+  const ids = [
+    ...new Set(
+      presentacionIds
+        .map((id) => id?.trim())
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (ids.length === 0) return;
+  const rows = await db.presentacion.findMany({
+    where: { tenantId, id: { in: ids } },
+    select: { id: true },
+  });
+  if (rows.length !== ids.length) {
+    throw new BadRequestException(
+      "Alguna unidad de carga no existe o no pertenece a esta empresa.",
+    );
+  }
+}
+
 export async function reemplazarProductosDelViaje(
   db: Prisma.TransactionClient,
   viajeId: string,
   items: Array<{
-    productoId: string;
-    cantidad?: number;
-    pesoKg?: number;
+    productoId?: string | null;
+    cantidad?: number | null;
+    pesoKg?: number | null;
     pesoTn?: number | null;
     presentacionId?: string | null;
   }>,
@@ -82,7 +173,7 @@ export async function reemplazarProductosDelViaje(
     data: items.map(({ productoId, cantidad, pesoKg, pesoTn, presentacionId }, orden) => ({
       tenantId,
       viajeId,
-      productoId,
+      productoId: productoId?.trim() || null,
       presentacionId: presentacionId?.trim() || null,
       orden,
       cantidad: cantidad ?? null,
@@ -131,11 +222,22 @@ export async function reemplazarDestinosDelViaje(
 }
 
 export function idsProductosDelViaje(v: {
-  productosViaje: Array<{ productoId: string; orden: number }>;
+  productosViaje: Array<{ productoId: string | null; orden: number }>;
 }): string[] {
   return [...v.productosViaje]
     .sort((a, b) => a.orden - b.orden)
-    .map((x) => x.productoId);
+    .map((x) => x.productoId)
+    .filter((id): id is string => Boolean(id));
+}
+
+export function presentacionIdsSinProductoDelViaje(v: {
+  productosViaje?: Array<{ productoId: string | null; presentacionId?: string | null }>;
+}): Set<string> {
+  return new Set(
+    (v.productosViaje ?? [])
+      .filter((x) => !x.productoId && x.presentacionId)
+      .map((x) => x.presentacionId as string),
+  );
 }
 
 /** Args validados para el `include` de viajes con `vehiculosViaje` + `vehiculo` (exportado para que TS resuelva bien `ViajeGetPayload<typeof …>`). */

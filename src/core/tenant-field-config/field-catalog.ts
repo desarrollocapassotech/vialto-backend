@@ -16,6 +16,14 @@ export type ModuloCatalogo = {
   formularios: Record<string, FormularioCatalogo>;
 };
 
+const CAMPOS_DATOS_REMITO: CampoCatalogo[] = [
+  { campo: "numeroContenedor", label: "N° de contenedor (remito)", obligatorioSistema: false, defaultVisible: false },
+  { campo: "despacho", label: "Despacho (remito)", obligatorioSistema: false, defaultVisible: false },
+  { campo: "numeroRemito", label: "N° de remito", obligatorioSistema: false, defaultVisible: false },
+  { campo: "remitoFisico", label: "Remito físico", obligatorioSistema: false, defaultVisible: false },
+  { campo: "escaneado", label: "Remito escaneado", obligatorioSistema: false, defaultVisible: false },
+];
+
 export const FIELD_CATALOG: Record<string, ModuloCatalogo> = {
   viajes: {
     label: "Viajes",
@@ -55,6 +63,7 @@ export const FIELD_CATALOG: Record<string, ModuloCatalogo> = {
           // Solo el indicador visual (icono $) en la grilla y el detalle: ocultarlo no
           // cambia las reglas de valorización (finalizar/facturar/liquidar/cuenta corriente).
           { campo: "valorizacion", label: "Seguimiento de valorización", obligatorioSistema: false, defaultVisible: false },
+          ...CAMPOS_DATOS_REMITO,
         ],
       },
       edicion_viaje: {
@@ -90,6 +99,7 @@ export const FIELD_CATALOG: Record<string, ModuloCatalogo> = {
           { campo: "facturacionEstado", label: "Seguimiento de facturación", obligatorioSistema: false },
           { campo: "liquidacionEstado", label: "Seguimiento de liquidación", obligatorioSistema: false },
           { campo: "valorizacion", label: "Seguimiento de valorización", obligatorioSistema: false, defaultVisible: false },
+          ...CAMPOS_DATOS_REMITO,
         ],
       },
       detalle_viaje: {
@@ -120,6 +130,7 @@ export const FIELD_CATALOG: Record<string, ModuloCatalogo> = {
           { campo: "facturacionEstado", label: "Seguimiento de facturación", obligatorioSistema: false },
           { campo: "liquidacionEstado", label: "Seguimiento de liquidación", obligatorioSistema: false },
           { campo: "valorizacion", label: "Seguimiento de valorización", obligatorioSistema: false, defaultVisible: false },
+          ...CAMPOS_DATOS_REMITO,
         ],
       },
     },

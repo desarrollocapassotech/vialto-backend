@@ -500,8 +500,8 @@ model ViajeProducto {
   tenantId       String
   viajeId        String
   viaje          Viaje         @relation(fields: [viajeId], references: [id], onDelete: Cascade)
-  productoId     String
-  producto       Producto      @relation(fields: [productoId], references: [id], onDelete: Restrict)
+  productoId     String?
+  producto       Producto?     @relation(fields: [productoId], references: [id], onDelete: Restrict)
   presentacionId String?
   presentacion   Presentacion? @relation(fields: [presentacionId], references: [id], onDelete: SetNull)
   orden          Int           @default(0)
@@ -509,7 +509,6 @@ model ViajeProducto {
   pesoKg         Float?
   pesoTn         Float?
 
-  @@unique([viajeId, productoId])
   @@index([tenantId])
   @@index([viajeId])
   @@index([productoId])
@@ -598,8 +597,8 @@ model ViajeClienteProducto {
   tenantId       String
   viajeClienteId String
   viajeCliente   ViajeCliente  @relation(fields: [viajeClienteId], references: [id], onDelete: Cascade)
-  productoId     String
-  producto       Producto      @relation(fields: [productoId], references: [id], onDelete: Restrict)
+  productoId     String?
+  producto       Producto?     @relation(fields: [productoId], references: [id], onDelete: Restrict)
   presentacionId String?
   presentacion   Presentacion? @relation(fields: [presentacionId], references: [id], onDelete: SetNull)
   orden          Int           @default(0)
@@ -607,7 +606,6 @@ model ViajeClienteProducto {
   pesoKg         Float?
   pesoTn         Float?
 
-  @@unique([viajeClienteId, productoId])
   @@index([tenantId])
   @@index([viajeClienteId])
   @@index([productoId])
@@ -694,6 +692,11 @@ model Viaje {
   gananciaBrutaManual         Float?
   monedaGananciaBrutaManual   String? // ARS | USD
   observaciones               String?
+  numeroContenedor            String?
+  despacho                    String?
+  numeroRemito                String?
+  remitoFisico                String? // si | no | foto
+  escaneado                   Boolean?
   otrosGastos                 Json      @default("[]")
   pagosTransportista          Json      @default("[]")
   /// Documentos del viaje: [{ id, url, titulo, nombre, bytes, mimeType, createdAt, createdBy }].

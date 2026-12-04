@@ -3,10 +3,14 @@ import { Prisma } from "@prisma/client";
 import { PrismaService } from "../../shared/prisma/prisma.service";
 import { FACTURACION_ESTADOS_DISPONIBLES } from "./viaje-estados";
 import { labelEnFrase, productoLabelsDeTenant } from "../../shared/util/producto-label.util";
+import {
+  assertPresentacionesDelViaje,
+  normalizarYValidarProductoItems,
+} from "./viaje-vehiculos.helper";
 
 export type ViajeClienteDestinoItem = { etiqueta: string };
 export type ViajeClienteProductoItem = {
-  productoId: string;
+  productoId?: string | null;
   cantidad?: number | null;
   pesoKg?: number | null;
   pesoTn?: number | null;
@@ -46,27 +50,6 @@ function normalizarDestinosCliente(
   return out;
 }
 
-function normalizarProductosCliente(
-  raw: ViajeClienteProductoItem[] | undefined | null,
-): ViajeClienteProductoItem[] {
-  if (!raw?.length) return [];
-  const seen = new Set<string>();
-  const out: ViajeClienteProductoItem[] = [];
-  for (const item of raw) {
-    const productoId = String(item?.productoId ?? "").trim();
-    if (!productoId || seen.has(productoId)) continue;
-    seen.add(productoId);
-    out.push({
-      productoId,
-      cantidad: item.cantidad ?? null,
-      pesoKg: item.pesoKg ?? null,
-      pesoTn: item.pesoTn ?? null,
-      presentacionId: item.presentacionId?.trim() || null,
-    });
-  }
-  return out;
-}
-
 export function normalizarClientesDelViaje(
   raw:
     | Array<{
@@ -81,6 +64,10 @@ export function normalizarClientesDelViaje(
       }>
     | undefined
     | null,
+  opts?: {
+    unidadHabilitada?: boolean;
+    legacyPresentacionIdsSinProductoPorCliente?: ReadonlyMap<string, ReadonlySet<string>>;
+  },
 ): ViajeClienteItem[] {
   if (!raw?.length) return [];
   const seen = new Set<string>();
@@ -93,7 +80,11 @@ export function normalizarClientesDelViaje(
       clienteId,
       origen: item.origen?.trim() || null,
       destinos: normalizarDestinosCliente(item.destinos),
-      productos: normalizarProductosCliente(item.productos),
+      productos: normalizarYValidarProductoItems(item.productos, {
+        unidadHabilitada: opts?.unidadHabilitada ?? false,
+        legacyPresentacionIdsSinProducto:
+          opts?.legacyPresentacionIdsSinProductoPorCliente?.get(clienteId),
+      }),
       monto: item.monto ?? null,
       monedaMonto: item.monedaMonto?.trim() || "ARS",
       cantidad: item.cantidad ?? null,
@@ -136,31 +127,43 @@ export async function assertClientesDelViaje(
   }
 }
 
-/** Valida que los productos cargados en los clientes del viaje existan, pertenezcan al tenant y estén activos. */
+/** Valida que los productos y unidades cargados en los clientes del viaje existan, pertenezcan al tenant y los productos estén activos. */
 export async function assertProductosClientesDelViaje(
   db: PrismaService | Prisma.TransactionClient,
   tenantId: string,
   items: ViajeClienteItem[],
 ): Promise<void> {
-  const ids = [...new Set(items.flatMap((i) => i.productos.map((p) => p.productoId)))];
-  if (ids.length === 0) return;
-  const rows = await db.producto.findMany({
-    where: { tenantId, id: { in: ids } },
-    select: { id: true, activo: true },
-  });
-  if (rows.length !== ids.length) {
-    // Frases neutras: el label puede ser femenino ("Mercadería").
-    const { plural } = await productoLabelsDeTenant(db, tenantId);
-    throw new BadRequestException(
-      `Hay ${labelEnFrase(plural)} de un cliente del viaje que no existen o no pertenecen a esta empresa.`,
-    );
+  const ids = [
+    ...new Set(
+      items
+        .flatMap((i) => i.productos.map((p) => p.productoId))
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (ids.length > 0) {
+    const rows = await db.producto.findMany({
+      where: { tenantId, id: { in: ids } },
+      select: { id: true, activo: true },
+    });
+    if (rows.length !== ids.length) {
+      // Frases neutras: el label puede ser femenino ("Mercadería").
+      const { plural } = await productoLabelsDeTenant(db, tenantId);
+      throw new BadRequestException(
+        `Hay ${labelEnFrase(plural)} de un cliente del viaje que no existen o no pertenecen a esta empresa.`,
+      );
+    }
+    if (rows.some((r) => !r.activo)) {
+      const { plural } = await productoLabelsDeTenant(db, tenantId);
+      throw new BadRequestException(
+        `Hay ${labelEnFrase(plural)} con estado inactivo. Elegí otra opción o cambiá su estado desde ${plural}.`,
+      );
+    }
   }
-  if (rows.some((r) => !r.activo)) {
-    const { plural } = await productoLabelsDeTenant(db, tenantId);
-    throw new BadRequestException(
-      `Hay ${labelEnFrase(plural)} con estado inactivo. Elegí otra opción o cambiá su estado desde ${plural}.`,
-    );
-  }
+  await assertPresentacionesDelViaje(
+    db,
+    tenantId,
+    items.flatMap((i) => i.productos.map((p) => p.presentacionId)),
+  );
 }
 
 export async function reemplazarClientesDelViaje(
@@ -222,7 +225,7 @@ export async function reemplazarClientesDelViaje(
           tenantId,
           viajeClienteId: creado.id,
           orden: i,
-          productoId: p.productoId,
+          productoId: p.productoId?.trim() || null,
           presentacionId: p.presentacionId?.trim() || null,
           cantidad: p.cantidad ?? null,
           pesoKg: p.pesoKg ?? null,

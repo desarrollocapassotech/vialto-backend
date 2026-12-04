@@ -17,6 +17,12 @@ import { normalizarEtapaViaje, VIAJE_ETAPAS } from "../viaje-estados";
 import { ViajeProductoItemDto } from "./viaje-producto-item.dto";
 import { ViajeDestinoItemDto } from "./viaje-destino-item.dto";
 import { ViajeClienteItemDto } from "./viaje-cliente-item.dto";
+import {
+  normalizeOptionalBoolean,
+  normalizeOptionalText,
+  normalizeRemitoFisico,
+  REMITO_FISICO_VALORES,
+} from "../viaje-datos-remito.util";
 
 /** Normaliza ids opcionales del body: trim y convierte "" en null. */
 export function normalizeOptionalId({
@@ -184,6 +190,14 @@ export class CreateViajeDto {
   gananciaBrutaManual?: number;
   @IsOptional() @IsIn(["ARS", "USD"]) monedaGananciaBrutaManual?: string;
   @IsOptional() @IsString() observaciones?: string;
+  @IsOptional() @Transform(normalizeOptionalText) @IsString() numeroContenedor?: string | null;
+  @IsOptional() @Transform(normalizeOptionalText) @IsString() despacho?: string | null;
+  @IsOptional() @Transform(normalizeOptionalText) @IsString() numeroRemito?: string | null;
+  @IsOptional()
+  @Transform(normalizeRemitoFisico)
+  @IsIn(REMITO_FISICO_VALORES)
+  remitoFisico?: string | null;
+  @IsOptional() @Transform(normalizeOptionalBoolean) @IsBoolean() escaneado?: boolean | null;
   @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })

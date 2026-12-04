@@ -23,6 +23,11 @@ export const VIAJES_COLUMNAS_ORDENABLES = [
   'origenDestino',
   'cargaDescarga',
   'productos',
+  'numeroContenedor',
+  'despacho',
+  'numeroRemito',
+  'remitoFisico',
+  'escaneado',
   'etapa',
   'observaciones',
 ] as const;

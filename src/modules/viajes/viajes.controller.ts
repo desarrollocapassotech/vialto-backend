@@ -37,6 +37,7 @@ import { assertTenantId } from "../../shared/util/assert-tenant";
 import { queryParamFromRequest } from "../../shared/util/express-query-string";
 import { ViajesPaginatedQueryDto } from "./dto/viajes-paginated-query.dto";
 import {
+  extractViajesRemitoYCargaFiltros,
   parseIdsCsv,
   parseViajesSortParams,
   parseFechaFiltroQuery,
@@ -101,6 +102,7 @@ export class ViajesController {
     assertTenantId(auth.tenantId);
     return this.service.filtrosOpciones(auth.tenantId, {
       ...query,
+      ...extractViajesRemitoYCargaFiltros((k) => queryParamFromRequest(req, k), query),
       clienteId: queryParamFromRequest(req, "clienteId") ?? query.clienteId,
       transportistaId:
         queryParamFromRequest(req, "transportistaId") ?? query.transportistaId,
@@ -187,6 +189,7 @@ export class ViajesController {
       tipoUbicacion,
       ubicacion,
       periodo,
+      ...extractViajesRemitoYCargaFiltros((k) => queryParamFromRequest(req, k), query),
       sortBy: sort.sortBy,
       sortDir: sort.sortDir,
     });

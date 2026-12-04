@@ -22,6 +22,12 @@ import {
 import { ViajeProductoItemDto } from './viaje-producto-item.dto';
 import { ViajeDestinoItemDto } from './viaje-destino-item.dto';
 import { ViajeClienteItemDto } from './viaje-cliente-item.dto';
+import {
+  normalizeOptionalBoolean,
+  normalizeOptionalText,
+  normalizeRemitoFisico,
+  REMITO_FISICO_VALORES,
+} from '../viaje-datos-remito.util';
 
 export { PagoTransportistaDto };
 
@@ -118,6 +124,14 @@ export class UpdateViajeDto {
   gananciaBrutaManual?: number;
   @IsOptional() @IsIn(['ARS', 'USD']) monedaGananciaBrutaManual?: string;
   @IsOptional() @IsString() observaciones?: string;
+  @IsOptional() @Transform(normalizeOptionalText) @IsString() numeroContenedor?: string | null;
+  @IsOptional() @Transform(normalizeOptionalText) @IsString() despacho?: string | null;
+  @IsOptional() @Transform(normalizeOptionalText) @IsString() numeroRemito?: string | null;
+  @IsOptional()
+  @Transform(normalizeRemitoFisico)
+  @IsIn(REMITO_FISICO_VALORES)
+  remitoFisico?: string | null;
+  @IsOptional() @Transform(normalizeOptionalBoolean) @IsBoolean() escaneado?: boolean | null;
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => OtroGastoDto) otrosGastos?: OtroGastoDto[];
   @IsOptional() @IsArray() @ValidateNested({ each: true }) @Type(() => PagoTransportistaDto) pagosTransportista?: PagoTransportistaDto[];
   /** Reemplaza todos los clientes adicionales del viaje (multi-cliente, opcional); si no se envía, no se tocan. */

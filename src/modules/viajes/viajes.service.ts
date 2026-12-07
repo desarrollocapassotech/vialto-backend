@@ -89,7 +89,9 @@ import {
 import {
   buildViajesPaginatedWhere,
   buildViajesPrismaOrderBy,
+  claveOrdenEscaneado,
   claveOrdenEtapa,
+  claveOrdenRemitoFisico,
   compareViajesFechaAr,
   compareViajesOrdenNullable,
   esViajesSortTexto,
@@ -1277,6 +1279,11 @@ export class ViajesService {
           origen: true,
           destino: true,
           observaciones: true,
+          numeroContenedor: true,
+          despacho: true,
+          numeroRemito: true,
+          remitoFisico: true,
+          escaneado: true,
           transportistaId: true,
           cliente: { select: { nombre: true } },
           transportista: { select: { nombre: true } },
@@ -1291,6 +1298,7 @@ export class ViajesService {
             take: 1,
             select: {
               cantidad: true,
+              pesoTn: true,
               producto: { select: { nombre: true } },
               presentacion: { select: { nombre: true } },
             },
@@ -1329,8 +1337,24 @@ export class ViajesService {
           if (prod) return [prod];
           const pres = primera?.presentacion?.nombre?.trim();
           if (!pres) return [null];
-          return [primera.cantidad != null ? `${primera.cantidad} ${pres}` : pres];
+          const base =
+            primera.cantidad != null ? `${primera.cantidad} × ${pres}` : pres;
+          const peso =
+            primera.pesoTn != null && primera.pesoTn > 0
+              ? ` · ${primera.pesoTn} tn`
+              : "";
+          return [`${base}${peso}`];
         }
+        case "numero_contenedor":
+          return [row.numeroContenedor];
+        case "despacho":
+          return [row.despacho];
+        case "numero_remito":
+          return [row.numeroRemito];
+        case "remito_fisico":
+          return [claveOrdenRemitoFisico(row.remitoFisico)];
+        case "escaneado":
+          return [claveOrdenEscaneado(row.escaneado)];
         case "etapa":
           return [claveOrdenEtapa(row.etapa)];
         case "observaciones":

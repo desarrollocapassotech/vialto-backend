@@ -28,6 +28,7 @@ export const PRISMA_IMPORT_EXCLUDE: Record<string, ReadonlySet<string>> = {
     "numero",
     "estado",
     "etapa",
+    "etapaManual",
     "facturacionEstado",
     "liquidacionEstado",
     "facturaId",

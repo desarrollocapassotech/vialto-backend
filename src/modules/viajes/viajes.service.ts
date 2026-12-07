@@ -22,9 +22,12 @@ import {
   resolveTransportistaEfectivoIdPersist,
 } from "./viaje-operacion-exclusiva";
 import {
+  assertPresentacionesDelViaje,
   assertVehiculosDelViaje,
   idsProductosDelViaje,
   normalizarDestinosDelViaje,
+  normalizarYValidarProductoItems,
+  presentacionIdsSinProductoDelViaje,
   reemplazarDestinosDelViaje,
   reemplazarProductosDelViaje,
   reemplazarVehiculosDelViaje,
@@ -32,9 +35,17 @@ import {
   viajeDestinosViajeInclude,
   VIAJE_INCLUDE_VEHICULOS_INCLUDE,
   type ViajeConVehiculosViaje,
+  type ViajeProductoItemNormalizado,
 } from "./viaje-vehiculos.helper";
-import { evaluarValorizacionViaje } from "./viaje-valorizacion.util";
+import {
+  evaluarValorizacionViaje,
+  resolverEtapaAutomaticaViaje,
+} from "./viaje-valorizacion.util";
 import { resolverMontoInput } from "./viaje-montos.util";
+import {
+  datosRemitoParaCreate,
+  datosRemitoParaUpdate,
+} from "./viaje-datos-remito.util";
 import {
   assertClientesDelViaje,
   assertProductosClientesDelViaje,
@@ -78,7 +89,9 @@ import {
 import {
   buildViajesPaginatedWhere,
   buildViajesPrismaOrderBy,
+  claveOrdenEscaneado,
   claveOrdenEtapa,
+  claveOrdenRemitoFisico,
   compareViajesFechaAr,
   compareViajesOrdenNullable,
   esViajesSortTexto,
@@ -245,13 +258,6 @@ function calcularMontosReales<
   };
 }
 
-type ProductoItem = {
-  productoId: string;
-  cantidad?: number;
-  pesoKg?: number;
-  pesoTn?: number | null;
-  presentacionId?: string | null;
-};
 type PagoTransportistaInput = { monto?: unknown; moneda?: unknown };
 type DestinoItem = { etiqueta: string };
 
@@ -284,69 +290,69 @@ function resolveDestinosParaUpdate(
 }
 
 /** Clientes adicionales del viaje (multi-cliente, opcional) — sin fallback legacy porque `clienteId` ya cubre el caso de un solo cliente. */
-function resolveClientesParaCreate(dto: CreateViajeDto): ViajeClienteItem[] {
-  return normalizarClientesDelViaje(dto.clientes);
+function resolveClientesParaCreate(
+  dto: CreateViajeDto,
+  unidadHabilitada: boolean,
+): ViajeClienteItem[] {
+  return normalizarClientesDelViaje(dto.clientes, { unidadHabilitada });
 }
 
 function resolveClientesParaUpdate(
   dto: UpdateViajeDto,
+  unidadHabilitada: boolean,
+  legacyPorCliente?: ReadonlyMap<string, ReadonlySet<string>>,
 ): ViajeClienteItem[] | undefined {
   if (dto.clientes === undefined) return undefined;
-  return normalizarClientesDelViaje(dto.clientes);
-}
-
-function normalizarProductoItems(
-  raw: ProductoItem[] | undefined | null,
-): ProductoItem[] {
-  if (!raw?.length) return [];
-  const seen = new Set<string>();
-  const out: ProductoItem[] = [];
-  for (const item of raw) {
-    const id = String(item.productoId ?? "").trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    out.push({
-      productoId: id,
-      cantidad: item.cantidad,
-      pesoKg: item.pesoKg,
-      pesoTn: item.pesoTn ?? null,
-      presentacionId: item.presentacionId?.trim() || null,
-    });
-  }
-  return out;
+  return normalizarClientesDelViaje(dto.clientes, {
+    unidadHabilitada,
+    legacyPresentacionIdsSinProductoPorCliente: legacyPorCliente,
+  });
 }
 
 async function assertProductosAsignables(
   prisma: PrismaService,
   tenantId: string,
-  items: ProductoItem[],
+  items: ViajeProductoItemNormalizado[],
   opts: { modo: "create" | "update"; currentProductoIds?: ReadonlySet<string> },
 ): Promise<void> {
   if (items.length === 0) return;
-  const ids = items.map((i) => i.productoId);
-  const rows = await prisma.producto.findMany({
-    where: { tenantId, id: { in: ids } },
-    select: { id: true, activo: true },
-  });
-  if (rows.length !== ids.length) {
-    // Frases neutras: el label puede ser femenino ("Mercadería").
-    const { plural } = await productoLabelsDeTenant(prisma, tenantId);
-    throw new BadRequestException(
-      `Hay ${labelEnFrase(plural)} que no existen o no pertenecen a esta empresa.`,
-    );
-  }
-  const current = opts.currentProductoIds ?? new Set<string>();
-  for (const row of rows) {
-    if (!row.activo) {
-      const conserva = opts.modo === "update" && current.has(row.id);
-      if (opts.modo === "create" || !conserva) {
-        const { plural } = await productoLabelsDeTenant(prisma, tenantId);
-        throw new BadRequestException(
-          `Hay ${labelEnFrase(plural)} con estado inactivo. Elegí otra opción o cambiá su estado desde ${plural}.`,
-        );
+  const ids = [
+    ...new Set(
+      items
+        .map((i) => i.productoId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (ids.length > 0) {
+    const rows = await prisma.producto.findMany({
+      where: { tenantId, id: { in: ids } },
+      select: { id: true, activo: true },
+    });
+    if (rows.length !== ids.length) {
+      // Frases neutras: el label puede ser femenino ("Mercadería").
+      const { plural } = await productoLabelsDeTenant(prisma, tenantId);
+      throw new BadRequestException(
+        `Hay ${labelEnFrase(plural)} que no existen o no pertenecen a esta empresa.`,
+      );
+    }
+    const current = opts.currentProductoIds ?? new Set<string>();
+    for (const row of rows) {
+      if (!row.activo) {
+        const conserva = opts.modo === "update" && current.has(row.id);
+        if (opts.modo === "create" || !conserva) {
+          const { plural } = await productoLabelsDeTenant(prisma, tenantId);
+          throw new BadRequestException(
+            `Hay ${labelEnFrase(plural)} con estado inactivo. Elegí otra opción o cambiá su estado desde ${plural}.`,
+          );
+        }
       }
     }
   }
+  await assertPresentacionesDelViaje(
+    prisma,
+    tenantId,
+    items.map((i) => i.presentacionId),
+  );
 }
 
 export function assertFechaDescargaValida(
@@ -384,6 +390,39 @@ export class ViajesService {
       "viajes",
       "edicion_viaje",
       "precioTransportistaIvaIncluidoPct",
+    );
+  }
+
+  /** Indica si la empresa tiene habilitado el campo unidad de carga (módulo stock + campo visible). */
+  private async unidadCargaHabilitada(tenantId: string): Promise<boolean> {
+    const [visible, tenant] = await Promise.all([
+      this.tenantFieldConfig.isCampoVisible(
+        tenantId,
+        "viajes",
+        "edicion_viaje",
+        "unidadCarga",
+      ),
+      this.prisma.tenant.findUnique({
+        where: { clerkOrgId: tenantId },
+        select: { modules: true },
+      }),
+    ]);
+    const tieneStock = (tenant?.modules ?? []).some(
+      (m) => m.toLowerCase() === "stock",
+    );
+    return visible && tieneStock;
+  }
+
+  /**
+   * Indica si la empresa tiene activado el seguimiento de valorización (`valorizacion`).
+   * Gobierna cuándo los viajes se finalizan automáticamente por fechas/montos.
+   */
+  private valorizacionHabilitada(tenantId: string): Promise<boolean> {
+    return this.tenantFieldConfig.isCampoVisible(
+      tenantId,
+      "viajes",
+      "detalle_viaje",
+      "valorizacion",
     );
   }
 
@@ -1240,6 +1279,11 @@ export class ViajesService {
           origen: true,
           destino: true,
           observaciones: true,
+          numeroContenedor: true,
+          despacho: true,
+          numeroRemito: true,
+          remitoFisico: true,
+          escaneado: true,
           transportistaId: true,
           cliente: { select: { nombre: true } },
           transportista: { select: { nombre: true } },
@@ -1252,7 +1296,12 @@ export class ViajesService {
           productosViaje: {
             orderBy: { orden: "asc" },
             take: 1,
-            select: { producto: { select: { nombre: true } } },
+            select: {
+              cantidad: true,
+              pesoTn: true,
+              producto: { select: { nombre: true } },
+              presentacion: { select: { nombre: true } },
+            },
           },
         },
       }),
@@ -1282,8 +1331,30 @@ export class ViajesService {
             row.origen,
             row.destino ?? row.destinosViaje[0]?.etiqueta ?? null,
           ];
-        case "productos":
-          return [row.productosViaje[0]?.producto?.nombre ?? null];
+        case "productos": {
+          const primera = row.productosViaje[0];
+          const prod = primera?.producto?.nombre?.trim();
+          if (prod) return [prod];
+          const pres = primera?.presentacion?.nombre?.trim();
+          if (!pres) return [null];
+          const base =
+            primera.cantidad != null ? `${primera.cantidad} × ${pres}` : pres;
+          const peso =
+            primera.pesoTn != null && primera.pesoTn > 0
+              ? ` · ${primera.pesoTn} tn`
+              : "";
+          return [`${base}${peso}`];
+        }
+        case "numero_contenedor":
+          return [row.numeroContenedor];
+        case "despacho":
+          return [row.despacho];
+        case "numero_remito":
+          return [row.numeroRemito];
+        case "remito_fisico":
+          return [claveOrdenRemitoFisico(row.remitoFisico)];
+        case "escaneado":
+          return [claveOrdenEscaneado(row.escaneado)];
         case "etapa":
           return [claveOrdenEtapa(row.etapa)];
         case "observaciones":
@@ -1593,11 +1664,17 @@ export class ViajesService {
         requiereFlotaPropia: false,
       });
     }
-    const productoItemsNorm = normalizarProductoItems(dto.productoItems);
+    const unidadHabilitada =
+      dto.productoItems?.length || dto.clientes?.some((c) => c.productos?.length)
+        ? await this.unidadCargaHabilitada(tenantId)
+        : false;
+    const productoItemsNorm = normalizarYValidarProductoItems(dto.productoItems, {
+      unidadHabilitada,
+    });
     await assertProductosAsignables(this.prisma, tenantId, productoItemsNorm, {
       modo: "create",
     });
-    const clientesNorm = resolveClientesParaCreate(dto);
+    const clientesNorm = resolveClientesParaCreate(dto, unidadHabilitada);
     if (clientesNorm.length > 0) {
       await assertClientesDelViaje(
         this.prisma,
@@ -1671,6 +1748,31 @@ export class ViajesService {
     const destinosNorm = resolveDestinosParaCreate(dto);
     const destinoFinal = ultimoDestinoEtiqueta(destinosNorm);
 
+    const fechaCargaDate = new Date(dto.fechaCarga);
+    const fechaDescargaDate = dto.fechaDescarga ? new Date(dto.fechaDescarga) : null;
+    const mostrarValorizado = await this.valorizacionHabilitada(tenantId);
+    const valorizacionCreate = evaluarValorizacionViaje({
+      monto,
+      cantidadFactura: dto.cantidadFactura,
+      precioUnitarioFactura: dto.precioUnitarioFactura,
+      transportistaId: refs.transportistaId,
+      transportistaEfectivoId: refs.transportistaEfectivoId,
+      precioTransportistaExterno,
+      cantidadTransportista: dto.cantidadTransportista,
+      precioUnitarioTransportista: dto.precioUnitarioTransportista,
+      clientesViaje: clientesNorm,
+    });
+    const ahoraCreate = new Date();
+    const etapaInicial = resolverEtapaAutomaticaViaje({
+      etapaActual: etapa,
+      mostrarValorizado,
+      valorizado: valorizacionCreate.valorizado,
+      fechaCarga: fechaCargaDate,
+      fechaDescarga: fechaDescargaDate,
+      etapaManual: false,
+      ahora: ahoraCreate,
+    });
+
     try {
       const creado = await this.prisma.$transaction(async (tx) => {
         const data: Prisma.ViajeUncheckedCreateInput = {
@@ -1679,15 +1781,17 @@ export class ViajesService {
           numeroIdentificacionPersonalizado:
             dto.numeroIdentificacionPersonalizado?.trim() || null,
           idPropio2: dto.idPropio2?.trim() || null,
-          etapa,
+          etapa: etapaInicial,
+          etapaManual: false,
+          fechaFinalizado: esEtapaFinal(etapaInicial) ? ahoraCreate : null,
           clienteId: dto.clienteId,
           transportistaId: refs.transportistaId,
           transportistaEfectivoId: refs.transportistaEfectivoId,
           choferId: refs.choferId,
           origen: dto.origen ?? null,
           destino: destinoFinal,
-          fechaCarga: new Date(dto.fechaCarga),
-          fechaDescarga: dto.fechaDescarga ? new Date(dto.fechaDescarga) : null,
+          fechaCarga: fechaCargaDate,
+          fechaDescarga: fechaDescargaDate,
           detalleCarga: dto.detalleCarga ?? null,
           kmRecorridos: dto.kmRecorridos ?? null,
           litrosConsumidos: dto.litrosConsumidos ?? null,
@@ -1708,6 +1812,7 @@ export class ViajesService {
           gananciaBrutaManual: gananciaPersist.gananciaBrutaManual,
           monedaGananciaBrutaManual: gananciaPersist.monedaGananciaBrutaManual,
           observaciones: dto.observaciones ?? null,
+          ...datosRemitoParaCreate(dto),
           otrosGastos: dto.otrosGastos
             ? (dto.otrosGastos as unknown as Prisma.InputJsonValue)
             : [],
@@ -1966,9 +2071,21 @@ export class ViajesService {
       });
     }
 
-    if (dto.productoItems !== undefined) {
-      const nextProductos = normalizarProductoItems(dto.productoItems);
-      await assertProductosAsignables(this.prisma, tenantId, nextProductos, {
+    const unidadHabilitada =
+      dto.productoItems !== undefined || dto.clientes !== undefined
+        ? await this.unidadCargaHabilitada(tenantId)
+        : false;
+
+    const productoItemsUpdate =
+      dto.productoItems !== undefined
+        ? normalizarYValidarProductoItems(dto.productoItems, {
+            unidadHabilitada,
+            legacyPresentacionIdsSinProducto:
+              presentacionIdsSinProductoDelViaje(current),
+          })
+        : undefined;
+    if (productoItemsUpdate !== undefined) {
+      await assertProductosAsignables(this.prisma, tenantId, productoItemsUpdate, {
         modo: "update",
         currentProductoIds: new Set(idsProductosDelViaje(current)),
       });
@@ -2029,17 +2146,23 @@ export class ViajesService {
         ? String(current.etapa)
         : "pendiente",
     );
-    let etapaSiguiente =
+    const etapaSolicitada =
       dto.etapa != null && String(dto.etapa).trim() !== ""
         ? this.parseEtapaViaje(String(dto.etapa))
-        : etapaActual;
+        : undefined;
+    const cambioManualDeEtapa =
+      etapaSolicitada !== undefined && etapaSolicitada !== etapaActual;
+
+    const etapaManualActual = Boolean((current as any).etapaManual);
+    let etapaManualSiguiente = etapaManualActual;
+    let etapaSiguiente = etapaSolicitada ?? etapaActual;
 
     const ahora = new Date();
     if (etapaSiguiente === "pendiente" && (fcResolved <= ahora || (fdResolved && fdResolved <= ahora))) {
       etapaSiguiente = "en_curso";
     }
 
-    // VTO-431: un viaje facturado o liquidado no se cancela directo — primero se anula
+    // Un viaje facturado o liquidado no se cancela directo — primero se anula
     // (o elimina) la factura/liquidación, y cada paso deja su propia compensación en
     // Cuenta Corriente, sin duplicar.
     if (etapaSiguiente === "cancelado" && etapaActual !== "cancelado") {
@@ -2057,6 +2180,31 @@ export class ViajesService {
       }
     }
 
+    // Si alguien reabre a mano un viaje finalizado, queda marcado como manual
+    // para que las reglas automáticas no lo vuelvan a finalizar solo.
+    if (
+      etapaActual === "finalizado" &&
+      cambioManualDeEtapa &&
+      etapaSolicitada !== "finalizado" &&
+      etapaSolicitada !== "cancelado"
+    ) {
+      etapaManualSiguiente = true;
+    }
+
+    const clientesParaValorizacion =
+      dto.clientes !== undefined
+        ? dto.clientes.map((c) => {
+            const existente = ((current as any).clientesViaje ?? []).find(
+              (cur: any) => cur.clienteId === c.clienteId,
+            );
+            return {
+              ...c,
+              facturaId: existente?.facturaId ?? null,
+              facturacionEstado: existente?.facturacionEstado ?? null,
+            };
+          })
+        : (current as any).clientesViaje;
+
     const valorizacion = evaluarValorizacionViaje({
       monto: montoInput !== undefined ? montoInput : current.monto,
       cantidadFactura:
@@ -2067,6 +2215,8 @@ export class ViajesService {
         dto.precioUnitarioFactura !== undefined
           ? dto.precioUnitarioFactura
           : current.precioUnitarioFactura,
+      facturaId: (current as any).facturaId,
+      facturacionEstado: (current as any).facturacionEstado,
       transportistaId: op.transportistaId,
       transportistaEfectivoId: merged.transportistaEfectivoId,
       precioTransportistaExterno:
@@ -2081,43 +2231,25 @@ export class ViajesService {
         dto.precioUnitarioTransportista !== undefined
           ? dto.precioUnitarioTransportista
           : current.precioUnitarioTransportista,
-      clientesViaje:
-        dto.clientes !== undefined
-          ? dto.clientes
-          : (current as any).clientesViaje,
+      liquidacionEstado: (current as any).liquidacionEstado,
+      liquidacionesViaje: (current as any).liquidacionesViaje,
+      clientesViaje: clientesParaValorizacion,
     });
 
-    // En cuanto el viaje queda valorizado y está en curso (o fecha iniciada),
-    // pasa automáticamente a finalizado sin necesidad de cambiarlo a mano.
-    if (
-      etapaActual !== "finalizado" &&
-      etapaSiguiente !== "cancelado" &&
-      etapaSiguiente === "en_curso" &&
-      valorizacion.valorizado
-    ) {
-      etapaSiguiente = "finalizado";
-    }
-
-    const pasandoAFinalizado =
-      etapaActual !== "finalizado" && etapaSiguiente === "finalizado";
-    if (pasandoAFinalizado) {
-      if (!valorizacion.valorizado) {
-        if (valorizacion.faltaCliente && valorizacion.faltaTransportista) {
-          throw new BadRequestException(
-            "No se puede finalizar el viaje: faltan cargar los montos del cliente y del transportista.",
-          );
-        }
-        if (valorizacion.faltaCliente) {
-          throw new BadRequestException(
-            "No se puede finalizar el viaje: falta cargar el monto del cliente.",
-          );
-        }
-        if (valorizacion.faltaTransportista) {
-          throw new BadRequestException(
-            "No se puede finalizar el viaje: falta cargar el monto del transportista.",
-          );
-        }
-      }
+    // Solo aplica auto-finalización cuando el usuario no cambió manualmente la etapa
+    // y el viaje no fue reabierto a mano (`etapaManual`).
+    // La finalización manual se permite siempre, sin importar fechas, montos ni valorización.
+    if (!cambioManualDeEtapa && !etapaManualSiguiente) {
+      const mostrarValorizado = await this.valorizacionHabilitada(tenantId);
+      etapaSiguiente = resolverEtapaAutomaticaViaje({
+        etapaActual: etapaSiguiente,
+        mostrarValorizado,
+        valorizado: valorizacion.valorizado,
+        fechaCarga: fcResolved,
+        fechaDescarga: fdResolved,
+        etapaManual: etapaManualSiguiente,
+        ahora,
+      });
     }
 
     const data: Prisma.ViajeUpdateInput = {
@@ -2152,6 +2284,7 @@ export class ViajesService {
     if (dto.idPropio2 !== undefined) {
       (data as any).idPropio2 = dto.idPropio2?.trim() || null;
     }
+    Object.assign(data, datosRemitoParaUpdate(dto));
     if (dto.otrosGastos !== undefined) {
       (data as any).otrosGastos =
         dto.otrosGastos as unknown as Prisma.InputJsonValue;
@@ -2183,6 +2316,7 @@ export class ViajesService {
     }
 
     (data as any).etapa = etapaSiguiente;
+    (data as any).etapaManual = etapaManualSiguiente;
     (data as any).transportistaId = op.transportistaId;
     (data as any).transportistaEfectivoId = merged.transportistaEfectivoId;
     (data as any).choferId = op.choferId;
@@ -2247,7 +2381,27 @@ export class ViajesService {
       (data as any).destino = ultimoDestinoEtiqueta(destinosUpdate);
     }
 
-    const clientesUpdate = resolveClientesParaUpdate(dto);
+    let legacyPorCliente: Map<string, Set<string>> | undefined;
+    if (dto.clientes !== undefined && !unidadHabilitada) {
+      legacyPorCliente = new Map<string, Set<string>>();
+      for (const c of ((current as any).clientesViaje ?? []) as Array<{
+        clienteId: string;
+        productosCliente?: Array<{ productoId: string | null; presentacionId?: string | null }>;
+      }>) {
+        const set = new Set(
+          (c.productosCliente ?? [])
+            .filter((p) => !p.productoId && p.presentacionId)
+            .map((p) => p.presentacionId as string),
+        );
+        if (set.size > 0) legacyPorCliente.set(c.clienteId, set);
+      }
+    }
+
+    const clientesUpdate = resolveClientesParaUpdate(
+      dto,
+      unidadHabilitada,
+      legacyPorCliente,
+    );
     if (clientesUpdate !== undefined && clientesUpdate.length > 0) {
       await assertClientesDelViaje(
         this.prisma,
@@ -2271,11 +2425,11 @@ export class ViajesService {
           await sincronizarPagosCcDelViaje(tx, tenantId, id);
         }
         await reemplazarVehiculosDelViaje(tx, id, op.vehiculoIds, tenantId);
-        if (dto.productoItems !== undefined) {
+        if (productoItemsUpdate !== undefined) {
           await reemplazarProductosDelViaje(
             tx,
             id,
-            normalizarProductoItems(dto.productoItems),
+            productoItemsUpdate,
             tenantId,
           );
         }

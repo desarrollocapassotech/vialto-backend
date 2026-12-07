@@ -11,7 +11,13 @@ import {
   Min,
 } from 'class-validator';
 import {
+  ESCANEADO_FILTRO_VALORES,
+  REMITO_FISICO_FILTRO_VALORES,
   VIAJES_SORT_FIELDS,
+  parseEscaneadoFiltro,
+  parseRemitoFisicoFiltro,
+  type EscaneadoFiltro,
+  type RemitoFisicoFiltro,
   type ViajesSortField,
 } from '../viajes-paginated-query.util';
 
@@ -142,6 +148,40 @@ export class ViajesPaginatedQueryDto {
   })
   @IsIn(['todos', 'desde_hoy', 'anteriores'])
   periodo?: 'todos' | 'desde_hoy' | 'anteriores';
+
+  @IsOptional()
+  @Transform(({ value }) => firstQueryString(value))
+  @IsString()
+  @MaxLength(200)
+  numeroContenedor?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => firstQueryString(value))
+  @IsString()
+  @MaxLength(200)
+  despacho?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => firstQueryString(value))
+  @IsString()
+  @MaxLength(200)
+  numeroRemito?: string;
+
+  @IsOptional()
+  @Transform(({ value }) => parseRemitoFisicoFiltro(firstQueryString(value)))
+  @IsIn(REMITO_FISICO_FILTRO_VALORES)
+  remitoFisico?: RemitoFisicoFiltro;
+
+  @IsOptional()
+  @Transform(({ value }) => parseEscaneadoFiltro(firstQueryString(value)))
+  @IsIn(ESCANEADO_FILTRO_VALORES)
+  escaneado?: EscaneadoFiltro;
+
+  @IsOptional()
+  @Transform(({ value }) => firstQueryString(value))
+  @IsString()
+  @MaxLength(200)
+  producto?: string;
 
   /** Campo de ordenamiento del listado paginado. */
   @IsOptional()

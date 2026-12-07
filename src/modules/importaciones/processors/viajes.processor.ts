@@ -1,8 +1,13 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { Prisma } from "@prisma/client"; // Importante: necesario para capturar errores específicos
 import { PrismaService } from "../../../shared/prisma/prisma.service";
+import { TenantFieldConfigService } from "../../../core/tenant-field-config/tenant-field-config.service";
 import { generateNumeroViaje } from "../../viajes/generate-viaje-numero";
 import { syncLiquidacionEstadoViaje } from "../../viajes/viaje-estado-financiero";
+import {
+  evaluarValorizacionViaje,
+  resolverEtapaAutomaticaViaje,
+} from "../../viajes/viaje-valorizacion.util";
 import { assertFechaDescargaValida } from "../../viajes/viajes.service";
 import { assertTransportistaEfectivoSubcontratacion } from "../../viajes/viaje-operacion-exclusiva";
 import {
@@ -38,7 +43,20 @@ export function motivoBloqueoReimportViaje(
 
 @Injectable()
 export class ViajesProcessor implements IImportProcessor {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly tenantFieldConfig?: TenantFieldConfigService,
+  ) {}
+
+  private async valorizacionHabilitada(tenantId: string): Promise<boolean> {
+    if (!this.tenantFieldConfig) return false;
+    return this.tenantFieldConfig.isCampoVisible(
+      tenantId,
+      "viajes",
+      "detalle_viaje",
+      "valorizacion",
+    );
+  }
 
   /**
    * `ValidatedRow` declara `fechaCarga`/`fechaDescarga` como `Date`, pero en
@@ -130,11 +148,22 @@ export class ViajesProcessor implements IImportProcessor {
     const productoId = row.productoId as string;
     const cantidad =
       row.cantidadProducto != null ? Number(row.cantidadProducto) : undefined;
-    await tx.viajeProducto.upsert({
-      where: { viajeId_productoId: { viajeId, productoId } },
-      create: { tenantId, viajeId, productoId, cantidad: cantidad ?? null },
-      update: { cantidad },
+    const existing = await tx.viajeProducto.findFirst({
+      where: { tenantId, viajeId, productoId, presentacionId: null },
+      select: { id: true },
     });
+    if (existing) {
+      if (cantidad !== undefined) {
+        await tx.viajeProducto.update({
+          where: { id: existing.id },
+          data: { cantidad },
+        });
+      }
+    } else {
+      await tx.viajeProducto.create({
+        data: { tenantId, viajeId, productoId, cantidad: cantidad ?? null },
+      });
+    }
   }
 
   /**
@@ -294,9 +323,25 @@ export class ViajesProcessor implements IImportProcessor {
     // quedan protegidos. El import siempre reescribe esos campos de punta a
     // punta (no es un patch parcial), así que si está bloqueado se corta la
     // fila entera en vez de arriesgarse a pisar un comprobante ya emitido.
-    const current = await this.prisma.viaje.findUniqueOrThrow({
-      where: { id: viajeId },
-      select: { facturacionEstado: true, liquidacionEstado: true },
+    const current = await this.prisma.viaje.findFirstOrThrow({
+      where: { id: viajeId, tenantId },
+      select: {
+        etapa: true,
+        etapaManual: true,
+        fechaCarga: true,
+        fechaDescarga: true,
+        monto: true,
+        cantidadFactura: true,
+        precioUnitarioFactura: true,
+        facturaId: true,
+        facturacionEstado: true,
+        transportistaId: true,
+        transportistaEfectivoId: true,
+        precioTransportistaExterno: true,
+        cantidadTransportista: true,
+        precioUnitarioTransportista: true,
+        liquidacionEstado: true,
+      },
     });
     const motivo = motivoBloqueoReimportViaje(
       current.facturacionEstado,
@@ -356,10 +401,70 @@ export class ViajesProcessor implements IImportProcessor {
     const extras = scalarDataFromRow(row, "Viaje", {
       skip: Object.keys(especiales),
     });
+
+    const ahora = new Date();
+    let etapaUpdate: { etapa?: string; fechaFinalizado?: Date } = {};
+    if (
+      !current.etapaManual &&
+      current.etapa !== "finalizado" &&
+      current.etapa !== "cancelado"
+    ) {
+      const mostrarValorizado = await this.valorizacionHabilitada(tenantId);
+      const valorizacion = evaluarValorizacionViaje({
+        monto: especiales.monto !== undefined ? especiales.monto : current.monto,
+        cantidadFactura:
+          row.cantidadFactura != null
+            ? Number(row.cantidadFactura)
+            : current.cantidadFactura,
+        precioUnitarioFactura:
+          row.precioUnitarioFactura != null
+            ? Number(row.precioUnitarioFactura)
+            : current.precioUnitarioFactura,
+        facturaId: current.facturaId,
+        facturacionEstado: current.facturacionEstado,
+        transportistaId:
+          especiales.transportistaId !== undefined
+            ? especiales.transportistaId
+            : current.transportistaId,
+        transportistaEfectivoId:
+          especiales.transportistaEfectivoId !== undefined
+            ? especiales.transportistaEfectivoId
+            : current.transportistaEfectivoId,
+        precioTransportistaExterno:
+          especiales.precioTransportistaExterno !== undefined
+            ? especiales.precioTransportistaExterno
+            : current.precioTransportistaExterno,
+        cantidadTransportista:
+          row.cantidadTransportista != null
+            ? Number(row.cantidadTransportista)
+            : current.cantidadTransportista,
+        precioUnitarioTransportista:
+          row.precioUnitarioTransportista != null
+            ? Number(row.precioUnitarioTransportista)
+            : current.precioUnitarioTransportista,
+        liquidacionEstado: current.liquidacionEstado,
+      });
+      const etapaSiguiente = resolverEtapaAutomaticaViaje({
+        etapaActual: current.etapa === "en_curso" ? "en_curso" : "pendiente",
+        mostrarValorizado,
+        valorizado: valorizacion.valorizado,
+        fechaCarga: fechaCarga ?? current.fechaCarga,
+        fechaDescarga: fechaDescarga ?? current.fechaDescarga,
+        etapaManual: current.etapaManual,
+        ahora,
+      });
+      if (etapaSiguiente !== current.etapa) {
+        etapaUpdate = {
+          etapa: etapaSiguiente,
+          ...(etapaSiguiente === "finalizado" ? { fechaFinalizado: ahora } : {}),
+        };
+      }
+    }
+
     await this.prisma.$transaction(async (tx) => {
       await tx.viaje.update({
         where: { id: viajeId },
-        data: { ...extras, ...especiales },
+        data: { ...extras, ...especiales, ...etapaUpdate },
       });
       // El transportista puede haber cambiado — resincronizar.
       await syncLiquidacionEstadoViaje(tx, tenantId, viajeId);
@@ -438,9 +543,6 @@ export class ViajesProcessor implements IImportProcessor {
           "Flota PROPIA con transporte / porteador asignado: datos incoherentes.",
         );
 
-      const hoy = new Date();
-      hoy.setHours(0, 0, 0, 0);
-
       let facturaClienteId: string | null = null;
       let tieneFacturacion = true;
       if (row.nroFactura) {
@@ -491,12 +593,41 @@ export class ViajesProcessor implements IImportProcessor {
         }
       }
 
-      const etapa = (() => {
-        if (fechaDescarga && fechaDescarga <= hoy) return "finalizado";
-        if (fechaCarga && fechaCarga <= hoy) return "en_curso";
-        return "pendiente";
-      })();
+      const ahora = new Date();
       const facturacionEstado = facturaClienteId ? "facturado" : "sin_facturar";
+      const montoResuelto = this.resolveMonto(row);
+      const mostrarValorizado = await this.valorizacionHabilitada(tenantId);
+      const valorizacion = evaluarValorizacionViaje({
+        monto: montoResuelto,
+        cantidadFactura:
+          row.cantidadFactura != null ? Number(row.cantidadFactura) : null,
+        precioUnitarioFactura:
+          row.precioUnitarioFactura != null
+            ? Number(row.precioUnitarioFactura)
+            : null,
+        facturaId: facturaClienteId,
+        facturacionEstado,
+        transportistaId,
+        transportistaEfectivoId,
+        precioTransportistaExterno: precioFlete,
+        cantidadTransportista:
+          row.cantidadTransportista != null
+            ? Number(row.cantidadTransportista)
+            : null,
+        precioUnitarioTransportista:
+          row.precioUnitarioTransportista != null
+            ? Number(row.precioUnitarioTransportista)
+            : null,
+      });
+      const etapa = resolverEtapaAutomaticaViaje({
+        etapaActual: "pendiente",
+        mostrarValorizado,
+        valorizado: valorizacion.valorizado,
+        fechaCarga,
+        fechaDescarga,
+        etapaManual: false,
+        ahora,
+      });
 
       const numeroIdentificacionPersonalizado =
         (row.numeroIdentificacionPersonalizado as string | null)
@@ -511,6 +642,8 @@ export class ViajesProcessor implements IImportProcessor {
         numeroIdentificacionPersonalizado,
         idPropio2,
         etapa,
+        etapaManual: false,
+        fechaFinalizado: etapa === "finalizado" ? ahora : null,
         facturacionEstado,
         clienteId,
         transportistaId,
@@ -520,7 +653,7 @@ export class ViajesProcessor implements IImportProcessor {
         destino: (row.destino as string | null) ?? null,
         fechaCarga,
         fechaDescarga,
-        monto: this.resolveMonto(row),
+        monto: montoResuelto,
         monedaMonto: (row.monedaMonto as string | null) ?? "ARS",
         precioTransportistaExterno: precioFlete,
         monedaPrecioTransportistaExterno:

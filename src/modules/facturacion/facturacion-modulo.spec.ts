@@ -167,7 +167,9 @@ async function test(name: string, fn: () => Promise<void> | void) {
         create: async () => ({}),
       },
       viajeProducto: {
-        upsert: async () => ({}),
+        findFirst: async () => null,
+        create: async () => ({}),
+        update: async () => ({}),
       },
     };
 

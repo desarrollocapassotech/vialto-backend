@@ -730,45 +730,25 @@ export class CuentaCorrienteService {
   }
 
   /**
-   * Ventas y compras manuales solo en empresas que no tienen el módulo que las genera:
-   * con Facturación (manual o ARCA) las ventas salen únicamente de las facturas, y con
-   * Liquidaciones (manual o ARCA) las compras salen únicamente de las liquidaciones — así
-   * el mismo flete nunca se carga dos veces. Cobros y pagos manuales siempre se permiten.
-   * Espejo del front: `ventasNacenDeFacturas`/`comprasNacenDeLiquidaciones` (lib/tenantModules.ts).
+   * Ventas manuales solo en empresas sin Facturación (manual o ARCA): con el módulo, las
+   * ventas salen únicamente de las facturas. Compras manuales, siempre: con Liquidaciones
+   * el flete al transportista sale de la liquidación, pero la compra manual cubre las
+   * facturas extra de un viaje ya liquidado (ej. un cambio de destino, pedido LSF dic 2026).
+   * Cobros y pagos manuales siempre se permiten.
+   * Espejo del front: `ventasNacenDeFacturas` (lib/tenantModules.ts).
    */
   private async assertCargoManualPermitido(tenantId: string, dto: CreateMovimientoCcDto) {
-    if (dto.tipo !== 'cargo') return;
+    if (dto.tipo !== 'cargo' || !dto.clienteId) return;
     const tenant = await this.prisma.tenant.findUnique({
       where: { clerkOrgId: tenantId },
       select: { modules: true },
     });
     const modules = new Set((tenant?.modules ?? []).map((m) => m.toLowerCase()));
-    if (dto.clienteId && (modules.has('facturacion') || modules.has('emision-facturas-arca'))) {
+    if (modules.has('facturacion') || modules.has('emision-facturas-arca')) {
       throw new BadRequestException(
         'Tu empresa tiene Facturación: las ventas se registran al crear la factura.',
       );
     }
-    // Con Liquidaciones, los fletes a transportistas salen de la liquidación: una compra
-    // manual a un transportista duplicaría el flete. A un taller u otro proveedor, sí se carga.
-    if (
-      dto.proveedorId &&
-      (modules.has('liquidaciones') || modules.has('emision-liquido-producto-arca')) &&
-      (await this.esProveedorTransportista(tenantId, dto.proveedorId))
-    ) {
-      throw new BadRequestException(
-        'Tu empresa tiene Liquidaciones: las compras a transportistas se registran al crear la liquidación.',
-      );
-    }
-  }
-
-  /** `'-'` = "algún proveedor" (importación AFIP): se decide fila por fila. */
-  private async esProveedorTransportista(tenantId: string, proveedorId: string) {
-    if (proveedorId === '-') return false;
-    const p = await this.prisma.transportista.findFirst({
-      where: { id: proveedorId, tenantId },
-      select: { tipo: true },
-    });
-    return p?.tipo === 'transportista';
   }
 
   /** Viajes de una compra: solo compras manuales a un proveedor, en ARS o USD. */

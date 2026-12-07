@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import type { ViajesPaginatedQueryDto } from "./dto/viajes-paginated-query.dto";
+import { REMITO_FISICO_VALORES } from "./viaje-datos-remito.util";
 import {
   FACTURACION_ESTADOS_PENDIENTES,
   LIQUIDACION_ESTADOS_PENDIENTES,
@@ -104,6 +105,11 @@ export const VIAJES_SORT_FIELDS = [
   "chofer",
   "origen_destino",
   "productos",
+  "numero_contenedor",
+  "despacho",
+  "numero_remito",
+  "remito_fisico",
+  "escaneado",
   "etapa",
   "observaciones",
 ] as const;
@@ -121,11 +127,100 @@ export const VIAJES_SORT_FIELDS_TEXTO = [
   "chofer",
   "origen_destino",
   "productos",
+  "numero_contenedor",
+  "despacho",
+  "numero_remito",
+  "remito_fisico",
+  "escaneado",
   "etapa",
   "observaciones",
 ] as const satisfies readonly ViajesSortField[];
 
 export type ViajesSortFieldTexto = (typeof VIAJES_SORT_FIELDS_TEXTO)[number];
+
+export const REMITO_FISICO_FILTRO_VALORES = [
+  ...REMITO_FISICO_VALORES,
+  "sin_especificar",
+] as const;
+export type RemitoFisicoFiltro = (typeof REMITO_FISICO_FILTRO_VALORES)[number];
+
+export const ESCANEADO_FILTRO_VALORES = [
+  "si",
+  "no",
+  "sin_especificar",
+] as const;
+export type EscaneadoFiltro = (typeof ESCANEADO_FILTRO_VALORES)[number];
+
+export function parseRemitoFisicoFiltro(
+  raw?: string,
+): RemitoFisicoFiltro | undefined {
+  const t = raw?.trim().toLowerCase();
+  return (REMITO_FISICO_FILTRO_VALORES as readonly string[]).includes(t ?? "")
+    ? (t as RemitoFisicoFiltro)
+    : undefined;
+}
+
+export function parseEscaneadoFiltro(
+  raw?: string,
+): EscaneadoFiltro | undefined {
+  const t = raw?.trim().toLowerCase();
+  return (ESCANEADO_FILTRO_VALORES as readonly string[]).includes(t ?? "")
+    ? (t as EscaneadoFiltro)
+    : undefined;
+}
+
+/** Extrae filtros de remito y carga desde query/req para compartir entre controllers. */
+export function extractViajesRemitoYCargaFiltros(
+  readParam: (key: string) => string | undefined,
+  query: Partial<
+    Pick<
+      ViajesPaginatedQueryDto,
+      | "numeroContenedor"
+      | "despacho"
+      | "numeroRemito"
+      | "remitoFisico"
+      | "escaneado"
+      | "producto"
+    >
+  >,
+) {
+  const text = (key: "numeroContenedor" | "despacho" | "numeroRemito" | "producto") => {
+    const v = (readParam(key) ?? query[key])?.trim();
+    return v ? v : undefined;
+  };
+  return {
+    numeroContenedor: text("numeroContenedor"),
+    despacho: text("despacho"),
+    numeroRemito: text("numeroRemito"),
+    remitoFisico: parseRemitoFisicoFiltro(
+      readParam("remitoFisico") ?? query.remitoFisico,
+    ),
+    escaneado: parseEscaneadoFiltro(readParam("escaneado") ?? query.escaneado),
+    producto: text("producto"),
+  };
+}
+
+const REMITO_FISICO_TEXTO: Record<string, string> = {
+  si: "Sí",
+  no: "No",
+  foto: "Foto",
+};
+
+export function claveOrdenRemitoFisico(
+  val: string | null | undefined,
+): string | null {
+  const v = val?.trim().toLowerCase();
+  if (!v) return null;
+  return REMITO_FISICO_TEXTO[v] ?? v;
+}
+
+export function claveOrdenEscaneado(
+  val: boolean | null | undefined,
+): string | null {
+  if (val === true) return "Sí";
+  if (val === false) return "No";
+  return null;
+}
 
 export function esViajesSortTexto(
   sortBy: ViajesSortField,
@@ -337,6 +432,64 @@ export function buildViajesPaginatedWhere(
         ? [prevAnd]
         : [];
     where.AND = [...andArr, { OR: or }];
+  }
+
+  const pushAnd = (cond: Prisma.ViajeWhereInput) => {
+    const prevAnd = where.AND;
+    const andArr: Prisma.ViajeWhereInput[] = Array.isArray(prevAnd)
+      ? [...prevAnd]
+      : prevAnd != null
+        ? [prevAnd]
+        : [];
+    where.AND = [...andArr, cond];
+  };
+
+  const mode = Prisma.QueryMode.insensitive;
+  const qContenedor = query.numeroContenedor?.trim();
+  if (qContenedor) {
+    pushAnd({ numeroContenedor: { contains: qContenedor, mode } });
+  }
+
+  const qDespacho = query.despacho?.trim();
+  if (qDespacho) {
+    pushAnd({ despacho: { contains: qDespacho, mode } });
+  }
+
+  const qRemito = query.numeroRemito?.trim();
+  if (qRemito) {
+    pushAnd({ numeroRemito: { contains: qRemito, mode } });
+  }
+
+  const remitoFisico = parseRemitoFisicoFiltro(query.remitoFisico);
+  if (remitoFisico === "sin_especificar") {
+    pushAnd({ OR: [{ remitoFisico: null }, { remitoFisico: "" }] });
+  } else if (remitoFisico) {
+    pushAnd({ remitoFisico });
+  }
+
+  const escaneado = parseEscaneadoFiltro(query.escaneado);
+  if (escaneado === "sin_especificar") {
+    pushAnd({ escaneado: null });
+  } else if (escaneado === "si") {
+    pushAnd({ escaneado: true });
+  } else if (escaneado === "no") {
+    pushAnd({ escaneado: false });
+  }
+
+  const qProducto = query.producto?.trim();
+  if (qProducto) {
+    const matchLinea = {
+      OR: [
+        { producto: { nombre: { contains: qProducto, mode } } },
+        { presentacion: { nombre: { contains: qProducto, mode } } },
+      ],
+    };
+    pushAnd({
+      OR: [
+        { productosViaje: { some: matchLinea } },
+        { clientesViaje: { some: { productosCliente: { some: matchLinea } } } },
+      ],
+    });
   }
 
   return where;

@@ -1,0 +1,6 @@
+-- AlterTable
+ALTER TABLE "viajes" ADD COLUMN IF NOT EXISTS "numeroContenedor" TEXT;
+ALTER TABLE "viajes" ADD COLUMN IF NOT EXISTS "despacho" TEXT;
+ALTER TABLE "viajes" ADD COLUMN IF NOT EXISTS "numeroRemito" TEXT;
+ALTER TABLE "viajes" ADD COLUMN IF NOT EXISTS "remitoFisico" TEXT;
+ALTER TABLE "viajes" ADD COLUMN IF NOT EXISTS "escaneado" BOOLEAN;

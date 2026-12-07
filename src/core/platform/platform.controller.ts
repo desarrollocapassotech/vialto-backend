@@ -62,6 +62,7 @@ import { CreateDivisionDto } from "../../modules/stock/dto/create-division.dto";
 import { UpdateStockEgresoRemitoConfigDto } from "../../modules/stock/dto/update-stock-egreso-remito-config.dto";
 import { ViajesPaginatedQueryDto } from "../../modules/viajes/dto/viajes-paginated-query.dto";
 import {
+  extractViajesRemitoYCargaFiltros,
   parseIdsCsv,
   parseViajesSortParams,
   parseFechaFiltroQuery,
@@ -131,6 +132,7 @@ export class PlatformController {
     const choferId = queryParamFromRequest(req, "choferId") ?? query.choferId;
     return this.service.viajesFiltrosOpciones(tenantId, {
       ...query,
+      ...extractViajesRemitoYCargaFiltros((k) => queryParamFromRequest(req, k), query),
       clienteId,
       transportistaId,
       choferId,
@@ -206,6 +208,7 @@ export class PlatformController {
       tipoUbicacion,
       ubicacion,
       periodo,
+      ...extractViajesRemitoYCargaFiltros((k) => queryParamFromRequest(req, k), query),
       sortBy: sort.sortBy,
       sortDir: sort.sortDir,
     });

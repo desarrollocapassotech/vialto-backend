@@ -43,6 +43,10 @@ import {
 } from "./viaje-valorizacion.util";
 import { resolverMontoInput } from "./viaje-montos.util";
 import {
+  datosRemitoParaCreate,
+  datosRemitoParaUpdate,
+} from "./viaje-datos-remito.util";
+import {
   assertClientesDelViaje,
   assertProductosClientesDelViaje,
   normalizarClientesDelViaje,
@@ -1784,6 +1788,7 @@ export class ViajesService {
           gananciaBrutaManual: gananciaPersist.gananciaBrutaManual,
           monedaGananciaBrutaManual: gananciaPersist.monedaGananciaBrutaManual,
           observaciones: dto.observaciones ?? null,
+          ...datosRemitoParaCreate(dto),
           otrosGastos: dto.otrosGastos
             ? (dto.otrosGastos as unknown as Prisma.InputJsonValue)
             : [],
@@ -2255,6 +2260,7 @@ export class ViajesService {
     if (dto.idPropio2 !== undefined) {
       (data as any).idPropio2 = dto.idPropio2?.trim() || null;
     }
+    Object.assign(data, datosRemitoParaUpdate(dto));
     if (dto.otrosGastos !== undefined) {
       (data as any).otrosGastos =
         dto.otrosGastos as unknown as Prisma.InputJsonValue;

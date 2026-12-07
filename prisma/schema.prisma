@@ -696,6 +696,11 @@ model Viaje {
   gananciaBrutaManual         Float?
   monedaGananciaBrutaManual   String? // ARS | USD
   observaciones               String?
+  numeroContenedor            String?
+  despacho                    String?
+  numeroRemito                String?
+  remitoFisico                String? // si | no | foto
+  escaneado                   Boolean?
   otrosGastos                 Json      @default("[]")
   pagosTransportista          Json      @default("[]")
   /// Documentos del viaje: [{ id, url, titulo, nombre, bytes, mimeType, createdAt, createdBy }].

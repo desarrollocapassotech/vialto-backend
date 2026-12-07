@@ -1,10 +1,10 @@
-import { IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsNumber, IsOptional, IsString, Min } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
 export class ViajeProductoItemDto {
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
-  productoId: string;
+  productoId?: string | null;
 
   @IsOptional()
   @IsNumber()

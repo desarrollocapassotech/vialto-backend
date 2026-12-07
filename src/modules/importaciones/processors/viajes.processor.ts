@@ -148,11 +148,22 @@ export class ViajesProcessor implements IImportProcessor {
     const productoId = row.productoId as string;
     const cantidad =
       row.cantidadProducto != null ? Number(row.cantidadProducto) : undefined;
-    await tx.viajeProducto.upsert({
-      where: { viajeId_productoId: { viajeId, productoId } },
-      create: { tenantId, viajeId, productoId, cantidad: cantidad ?? null },
-      update: { cantidad },
+    const existing = await tx.viajeProducto.findFirst({
+      where: { tenantId, viajeId, productoId, presentacionId: null },
+      select: { id: true },
     });
+    if (existing) {
+      if (cantidad !== undefined) {
+        await tx.viajeProducto.update({
+          where: { id: existing.id },
+          data: { cantidad },
+        });
+      }
+    } else {
+      await tx.viajeProducto.create({
+        data: { tenantId, viajeId, productoId, cantidad: cantidad ?? null },
+      });
+    }
   }
 
   /**

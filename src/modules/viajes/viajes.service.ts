@@ -22,9 +22,12 @@ import {
   resolveTransportistaEfectivoIdPersist,
 } from "./viaje-operacion-exclusiva";
 import {
+  assertPresentacionesDelViaje,
   assertVehiculosDelViaje,
   idsProductosDelViaje,
   normalizarDestinosDelViaje,
+  normalizarYValidarProductoItems,
+  presentacionIdsSinProductoDelViaje,
   reemplazarDestinosDelViaje,
   reemplazarProductosDelViaje,
   reemplazarVehiculosDelViaje,
@@ -32,6 +35,7 @@ import {
   viajeDestinosViajeInclude,
   VIAJE_INCLUDE_VEHICULOS_INCLUDE,
   type ViajeConVehiculosViaje,
+  type ViajeProductoItemNormalizado,
 } from "./viaje-vehiculos.helper";
 import {
   evaluarValorizacionViaje,
@@ -248,13 +252,6 @@ function calcularMontosReales<
   };
 }
 
-type ProductoItem = {
-  productoId: string;
-  cantidad?: number;
-  pesoKg?: number;
-  pesoTn?: number | null;
-  presentacionId?: string | null;
-};
 type PagoTransportistaInput = { monto?: unknown; moneda?: unknown };
 type DestinoItem = { etiqueta: string };
 
@@ -287,69 +284,69 @@ function resolveDestinosParaUpdate(
 }
 
 /** Clientes adicionales del viaje (multi-cliente, opcional) — sin fallback legacy porque `clienteId` ya cubre el caso de un solo cliente. */
-function resolveClientesParaCreate(dto: CreateViajeDto): ViajeClienteItem[] {
-  return normalizarClientesDelViaje(dto.clientes);
+function resolveClientesParaCreate(
+  dto: CreateViajeDto,
+  unidadHabilitada: boolean,
+): ViajeClienteItem[] {
+  return normalizarClientesDelViaje(dto.clientes, { unidadHabilitada });
 }
 
 function resolveClientesParaUpdate(
   dto: UpdateViajeDto,
+  unidadHabilitada: boolean,
+  legacyPorCliente?: ReadonlyMap<string, ReadonlySet<string>>,
 ): ViajeClienteItem[] | undefined {
   if (dto.clientes === undefined) return undefined;
-  return normalizarClientesDelViaje(dto.clientes);
-}
-
-function normalizarProductoItems(
-  raw: ProductoItem[] | undefined | null,
-): ProductoItem[] {
-  if (!raw?.length) return [];
-  const seen = new Set<string>();
-  const out: ProductoItem[] = [];
-  for (const item of raw) {
-    const id = String(item.productoId ?? "").trim();
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    out.push({
-      productoId: id,
-      cantidad: item.cantidad,
-      pesoKg: item.pesoKg,
-      pesoTn: item.pesoTn ?? null,
-      presentacionId: item.presentacionId?.trim() || null,
-    });
-  }
-  return out;
+  return normalizarClientesDelViaje(dto.clientes, {
+    unidadHabilitada,
+    legacyPresentacionIdsSinProductoPorCliente: legacyPorCliente,
+  });
 }
 
 async function assertProductosAsignables(
   prisma: PrismaService,
   tenantId: string,
-  items: ProductoItem[],
+  items: ViajeProductoItemNormalizado[],
   opts: { modo: "create" | "update"; currentProductoIds?: ReadonlySet<string> },
 ): Promise<void> {
   if (items.length === 0) return;
-  const ids = items.map((i) => i.productoId);
-  const rows = await prisma.producto.findMany({
-    where: { tenantId, id: { in: ids } },
-    select: { id: true, activo: true },
-  });
-  if (rows.length !== ids.length) {
-    // Frases neutras: el label puede ser femenino ("Mercadería").
-    const { plural } = await productoLabelsDeTenant(prisma, tenantId);
-    throw new BadRequestException(
-      `Hay ${labelEnFrase(plural)} que no existen o no pertenecen a esta empresa.`,
-    );
-  }
-  const current = opts.currentProductoIds ?? new Set<string>();
-  for (const row of rows) {
-    if (!row.activo) {
-      const conserva = opts.modo === "update" && current.has(row.id);
-      if (opts.modo === "create" || !conserva) {
-        const { plural } = await productoLabelsDeTenant(prisma, tenantId);
-        throw new BadRequestException(
-          `Hay ${labelEnFrase(plural)} con estado inactivo. Elegí otra opción o cambiá su estado desde ${plural}.`,
-        );
+  const ids = [
+    ...new Set(
+      items
+        .map((i) => i.productoId)
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (ids.length > 0) {
+    const rows = await prisma.producto.findMany({
+      where: { tenantId, id: { in: ids } },
+      select: { id: true, activo: true },
+    });
+    if (rows.length !== ids.length) {
+      // Frases neutras: el label puede ser femenino ("Mercadería").
+      const { plural } = await productoLabelsDeTenant(prisma, tenantId);
+      throw new BadRequestException(
+        `Hay ${labelEnFrase(plural)} que no existen o no pertenecen a esta empresa.`,
+      );
+    }
+    const current = opts.currentProductoIds ?? new Set<string>();
+    for (const row of rows) {
+      if (!row.activo) {
+        const conserva = opts.modo === "update" && current.has(row.id);
+        if (opts.modo === "create" || !conserva) {
+          const { plural } = await productoLabelsDeTenant(prisma, tenantId);
+          throw new BadRequestException(
+            `Hay ${labelEnFrase(plural)} con estado inactivo. Elegí otra opción o cambiá su estado desde ${plural}.`,
+          );
+        }
       }
     }
   }
+  await assertPresentacionesDelViaje(
+    prisma,
+    tenantId,
+    items.map((i) => i.presentacionId),
+  );
 }
 
 export function assertFechaDescargaValida(
@@ -388,6 +385,26 @@ export class ViajesService {
       "edicion_viaje",
       "precioTransportistaIvaIncluidoPct",
     );
+  }
+
+  /** Indica si la empresa tiene habilitado el campo unidad de carga (módulo stock + campo visible). */
+  private async unidadCargaHabilitada(tenantId: string): Promise<boolean> {
+    const [visible, tenant] = await Promise.all([
+      this.tenantFieldConfig.isCampoVisible(
+        tenantId,
+        "viajes",
+        "edicion_viaje",
+        "unidadCarga",
+      ),
+      this.prisma.tenant.findUnique({
+        where: { clerkOrgId: tenantId },
+        select: { modules: true },
+      }),
+    ]);
+    const tieneStock = (tenant?.modules ?? []).some(
+      (m) => m.toLowerCase() === "stock",
+    );
+    return visible && tieneStock;
   }
 
   /**
@@ -1268,7 +1285,11 @@ export class ViajesService {
           productosViaje: {
             orderBy: { orden: "asc" },
             take: 1,
-            select: { producto: { select: { nombre: true } } },
+            select: {
+              cantidad: true,
+              producto: { select: { nombre: true } },
+              presentacion: { select: { nombre: true } },
+            },
           },
         },
       }),
@@ -1298,8 +1319,14 @@ export class ViajesService {
             row.origen,
             row.destino ?? row.destinosViaje[0]?.etiqueta ?? null,
           ];
-        case "productos":
-          return [row.productosViaje[0]?.producto?.nombre ?? null];
+        case "productos": {
+          const primera = row.productosViaje[0];
+          const prod = primera?.producto?.nombre?.trim();
+          if (prod) return [prod];
+          const pres = primera?.presentacion?.nombre?.trim();
+          if (!pres) return [null];
+          return [primera.cantidad != null ? `${primera.cantidad} ${pres}` : pres];
+        }
         case "etapa":
           return [claveOrdenEtapa(row.etapa)];
         case "observaciones":
@@ -1609,11 +1636,17 @@ export class ViajesService {
         requiereFlotaPropia: false,
       });
     }
-    const productoItemsNorm = normalizarProductoItems(dto.productoItems);
+    const unidadHabilitada =
+      dto.productoItems?.length || dto.clientes?.some((c) => c.productos?.length)
+        ? await this.unidadCargaHabilitada(tenantId)
+        : false;
+    const productoItemsNorm = normalizarYValidarProductoItems(dto.productoItems, {
+      unidadHabilitada,
+    });
     await assertProductosAsignables(this.prisma, tenantId, productoItemsNorm, {
       modo: "create",
     });
-    const clientesNorm = resolveClientesParaCreate(dto);
+    const clientesNorm = resolveClientesParaCreate(dto, unidadHabilitada);
     if (clientesNorm.length > 0) {
       await assertClientesDelViaje(
         this.prisma,
@@ -2009,9 +2042,21 @@ export class ViajesService {
       });
     }
 
-    if (dto.productoItems !== undefined) {
-      const nextProductos = normalizarProductoItems(dto.productoItems);
-      await assertProductosAsignables(this.prisma, tenantId, nextProductos, {
+    const unidadHabilitada =
+      dto.productoItems !== undefined || dto.clientes !== undefined
+        ? await this.unidadCargaHabilitada(tenantId)
+        : false;
+
+    const productoItemsUpdate =
+      dto.productoItems !== undefined
+        ? normalizarYValidarProductoItems(dto.productoItems, {
+            unidadHabilitada,
+            legacyPresentacionIdsSinProducto:
+              presentacionIdsSinProductoDelViaje(current),
+          })
+        : undefined;
+    if (productoItemsUpdate !== undefined) {
+      await assertProductosAsignables(this.prisma, tenantId, productoItemsUpdate, {
         modo: "update",
         currentProductoIds: new Set(idsProductosDelViaje(current)),
       });
@@ -2306,7 +2351,27 @@ export class ViajesService {
       (data as any).destino = ultimoDestinoEtiqueta(destinosUpdate);
     }
 
-    const clientesUpdate = resolveClientesParaUpdate(dto);
+    let legacyPorCliente: Map<string, Set<string>> | undefined;
+    if (dto.clientes !== undefined && !unidadHabilitada) {
+      legacyPorCliente = new Map<string, Set<string>>();
+      for (const c of ((current as any).clientesViaje ?? []) as Array<{
+        clienteId: string;
+        productosCliente?: Array<{ productoId: string | null; presentacionId?: string | null }>;
+      }>) {
+        const set = new Set(
+          (c.productosCliente ?? [])
+            .filter((p) => !p.productoId && p.presentacionId)
+            .map((p) => p.presentacionId as string),
+        );
+        if (set.size > 0) legacyPorCliente.set(c.clienteId, set);
+      }
+    }
+
+    const clientesUpdate = resolveClientesParaUpdate(
+      dto,
+      unidadHabilitada,
+      legacyPorCliente,
+    );
     if (clientesUpdate !== undefined && clientesUpdate.length > 0) {
       await assertClientesDelViaje(
         this.prisma,
@@ -2330,11 +2395,11 @@ export class ViajesService {
           await sincronizarPagosCcDelViaje(tx, tenantId, id);
         }
         await reemplazarVehiculosDelViaje(tx, id, op.vehiculoIds, tenantId);
-        if (dto.productoItems !== undefined) {
+        if (productoItemsUpdate !== undefined) {
           await reemplazarProductosDelViaje(
             tx,
             id,
-            normalizarProductoItems(dto.productoItems),
+            productoItemsUpdate,
             tenantId,
           );
         }

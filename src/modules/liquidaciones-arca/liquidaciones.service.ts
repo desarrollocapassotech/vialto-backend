@@ -67,6 +67,7 @@ import {
   type FacturaLineaInput,
 } from './factura-conceptos.util';
 import { numeroVisibleViaje } from '../viajes/viaje-numero-visible.util';
+import { validarViajeParaLiquidar } from '../viajes/viaje-valorizacion.util';
 import { assertFacturaEmitDatosCompletos } from './factura-emit-validation.util';
 import { resolveIvaPct } from './arca-iva.util';
 import { FacturaPdfService } from './factura-pdf.service';
@@ -415,23 +416,14 @@ export class LiquidacionesService {
     }> = [];
 
     for (const v of viajesConMeta) {
+      const errorViaje = validarViajeParaLiquidar(v);
+      if (errorViaje) {
+        throw new BadRequestException(errorViaje);
+      }
+
       const tnDestino = v.cantidadTransportista ?? null;
       const tnOrigen = null;
       const tarifaTransportista = v.precioUnitarioTransportista ?? null;
-
-      const tienePrecio =
-        (typeof v.precioTransportistaExterno === 'number' && v.precioTransportistaExterno > 0) ||
-        (typeof tnDestino === 'number' &&
-          tnDestino > 0 &&
-          typeof tarifaTransportista === 'number' &&
-          tarifaTransportista > 0);
-
-      if (!tienePrecio) {
-        const idVis = v.numeroIdentificacionPersonalizado?.trim() || v.numero;
-        throw new BadRequestException(
-          `No se puede liquidar el viaje ${idVis}: falta cargar el monto del transportista.`,
-        );
-      }
 
       // Desglose: cantidadTransportista × precioUnitarioTransportista. Viaje estándar: precioTransportistaExterno.
       const subtotal = tnDestino != null && tarifaTransportista != null
@@ -685,6 +677,13 @@ export class LiquidacionesService {
         throw new BadRequestException(
           'Algunos viajes no existen, no pertenecen al tenant o no corresponden al transportista de la liquidación.',
         );
+      }
+
+      for (const v of viajesConMeta) {
+        const errorViaje = validarViajeParaLiquidar(v);
+        if (errorViaje) {
+          throw new BadRequestException(errorViaje);
+        }
       }
 
       const existentesSet = new Set(viajesPayload.map((v) => v.id));

@@ -39,6 +39,7 @@ import {
   viajeReemplazaMontoPorTramos,
 } from "./factura-estado-lectura";
 import { syncFacturacionEstadoViajes } from "../viajes/viaje-estado-financiero";
+import { validarViajeParaFacturar } from "../viajes/viaje-valorizacion.util";
 import {
   conceptoAnulacion,
   conceptoCargoFactura,
@@ -76,6 +77,7 @@ type ViajeSnap = {
   fechaCarga: Date | null;
   origen: string | null;
   destino: string | null;
+  etapa?: string;
   facturacionEstado: string;
   monto: number | null;
   monedaMonto: string;
@@ -650,6 +652,7 @@ export class FacturacionService {
         fechaCarga: true,
         origen: true,
         destino: true,
+        etapa: true,
         facturacionEstado: true,
         monto: true,
         monedaMonto: true,
@@ -686,6 +689,7 @@ export class FacturacionService {
             fechaCarga: r.fechaCarga,
             origen: r.origen,
             destino: r.destino,
+            etapa: r.etapa,
             facturacionEstado: r.facturacionEstado,
             monto: vc.monto,
             monedaMonto: vc.monedaMonto,
@@ -702,6 +706,7 @@ export class FacturacionService {
         fechaCarga: r.fechaCarga,
         origen: r.origen,
         destino: r.destino,
+        etapa: r.etapa,
         facturacionEstado: r.facturacionEstado,
         monto: r.monto,
         monedaMonto: r.monedaMonto,
@@ -724,17 +729,9 @@ export class FacturacionService {
 
   private assertViajesTienenMontoCliente(viajes: ViajeSnap[]): void {
     for (const v of viajes) {
-      const tieneMonto =
-        (typeof v.monto === "number" && v.monto > 0) ||
-        (typeof v.cantidadFactura === "number" &&
-          v.cantidadFactura > 0 &&
-          typeof v.precioUnitarioFactura === "number" &&
-          v.precioUnitarioFactura > 0);
-      if (!tieneMonto) {
-        const idVis = v.numeroIdentificacionPersonalizado?.trim() || v.numero;
-        throw new BadRequestException(
-          `No se puede facturar el viaje ${idVis}: falta cargar el monto del cliente.`,
-        );
+      const error = validarViajeParaFacturar(v);
+      if (error) {
+        throw new BadRequestException(error);
       }
     }
   }

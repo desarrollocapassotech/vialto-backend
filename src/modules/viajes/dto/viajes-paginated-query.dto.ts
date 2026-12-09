@@ -167,6 +167,13 @@ export class ViajesPaginatedQueryDto {
   @MaxLength(200)
   numeroRemito?: string;
 
+  /** Buscador general de la grilla: número, IDs, clientes, transportistas, chofer, ciudades, remito… */
+  @IsOptional()
+  @Transform(({ value }) => firstQueryString(value))
+  @IsString()
+  @MaxLength(200)
+  q?: string;
+
   @IsOptional()
   @Transform(({ value }) => parseRemitoFisicoFiltro(firstQueryString(value)))
   @IsIn(REMITO_FISICO_FILTRO_VALORES)

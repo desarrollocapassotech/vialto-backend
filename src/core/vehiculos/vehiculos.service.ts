@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { whereBusquedaPalabras } from '../../shared/util/busqueda-palabras.util';
 
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { CreateVehiculoDto } from './dto/create-vehiculo.dto';
@@ -76,6 +77,9 @@ export class VehiculosService {
 
     const modelo = query.modelo?.trim();
     if (modelo) where.modelo = { contains: modelo, mode: 'insensitive' };
+
+    const busqueda = whereBusquedaPalabras<Prisma.VehiculoWhereInput>(query.q, ['patente', 'marca', 'modelo']);
+    if (busqueda.length) where.AND = busqueda;
 
     const filtroActivo = query.filtroActivo ?? 'todos';
     if (filtroActivo === 'activos') where.activo = true;

@@ -59,7 +59,14 @@ export type OwnerDashboardResponse = {
       cantidad: number;
       montoTotal: number;
       montosPorMoneda: { ARS: number; USD: number };
-      items: Array<{ id: string; numero: string }>;
+      items: Array<{
+        id: string;
+        numero: string;
+        clienteNombre: string | null;
+        fechaVencimiento: string | null;
+        saldo: number;
+        moneda: string;
+      }>;
     };
     viajesSinFactura: {
       cantidad: number;
@@ -720,6 +727,7 @@ export class DashboardService {
         importe: true,
         moneda: true,
         fechaVencimiento: true,
+        cliente: { select: { nombre: true } },
         arcaEstado: true,
         manual: true,
         facturarPorTramo: true,
@@ -765,7 +773,14 @@ export class DashboardService {
         else montoVencidasARS += pend;
       }
     }
-    const itemsVencidas: { id: string; numero: string }[] = [];
+    const itemsVencidas: {
+      id: string;
+      numero: string;
+      clienteNombre: string | null;
+      fechaVencimiento: string | null;
+      saldo: number;
+      moneda: string;
+    }[] = [];
     for (const f of vencidas) {
       const paid = f.pagos.reduce((s, p) => s + p.importe, 0);
       const importeOp = importeOperativoFactura(
@@ -774,9 +789,18 @@ export class DashboardService {
         cobroOptsDeFactura(f, tieneArca),
       );
       if (importeOp - paid > 0.0001) {
-        itemsVencidas.push({ id: f.id, numero: f.numero ?? '' });
+        itemsVencidas.push({
+          id: f.id,
+          numero: f.numero ?? '',
+          clienteNombre: f.cliente?.nombre ?? null,
+          fechaVencimiento: f.fechaVencimiento?.toISOString() ?? null,
+          saldo: roundMoney(importeOp - paid),
+          moneda: f.moneda,
+        });
       }
     }
+    // La más atrasada primero.
+    itemsVencidas.sort((a, b) => (a.fechaVencimiento ?? '').localeCompare(b.fechaVencimiento ?? ''));
     const cantVencidas = itemsVencidas.length;
 
     const sinFactura = await this.prisma.viaje.findMany({

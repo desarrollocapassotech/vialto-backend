@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { whereBusquedaPalabras } from '../../shared/util/busqueda-palabras.util';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { CreateTransportistaDto } from './dto/create-transportista.dto';
 import { UpdateTransportistaDto } from './dto/update-transportista.dto';
@@ -96,6 +97,9 @@ export class TransportistasService {
 
     const idFiscal = normalizarIdFiscal(query.idFiscal);
     if (idFiscal) where.idFiscal = { contains: idFiscal, mode: 'insensitive' };
+
+    const busqueda = whereBusquedaPalabras<Prisma.TransportistaWhereInput>(query.q, ['nombre', 'idFiscal', 'email', 'telefono', 'categoria']);
+    if (busqueda.length) where.AND = busqueda;
 
     const [total, items] = await this.prisma.$transaction([
       this.prisma.transportista.count({ where }),

@@ -1,3 +1,4 @@
+import { palabrasBusqueda } from '../../shared/util/busqueda-palabras.util';
 import {
   BadRequestException,
   ConflictException,
@@ -57,6 +58,20 @@ export class OrdenesService {
       ...(query.estado ? { estado: query.estado } : {}),
       ...(query.desde || query.hasta ? { fecha } : {}),
     };
+    // Buscador: cada palabra tiene que aparecer en algún dato de la orden.
+    const busqueda: Prisma.OrdenTrabajoWhereInput[] = palabrasBusqueda(query.q?.slice(0, 200)).map((p) => {
+      const n = /^\d+$/.test(p) ? Number(p) : null;
+      return {
+        OR: [
+          { vehiculo: { patente: { contains: p, mode: 'insensitive' } } },
+          { taller: { nombre: { contains: p, mode: 'insensitive' } } },
+          { descripcion: { contains: p, mode: 'insensitive' } },
+          { items: { some: { descripcion: { contains: p, mode: 'insensitive' } } } },
+          ...(n !== null && n <= 2147483647 ? [{ numero: n }] : []),
+        ],
+      };
+    });
+    if (busqueda.length > 0) where.AND = busqueda;
     const [total, items] = await this.prisma.$transaction([
       this.prisma.ordenTrabajo.count({ where }),
       this.prisma.ordenTrabajo.findMany({

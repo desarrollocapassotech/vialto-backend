@@ -10,6 +10,7 @@ import {
   encabezadoContratoProveedor,
   fmtContratoDate,
   mercaderiaDesdeProductos,
+  nombreArchivoLiquidacionContrato,
   resolverIdsPersonalizadosViaje,
   resolverTenantIdConfig,
   type LiquidacionContratoTotales,
@@ -187,15 +188,25 @@ export class LiquidacionContratoPdfService {
     }
 
     const buffer = await this.buildPdf(liq, emisorNombre, logoBuffer, totales, unidad, idConfig);
-    const slug = (liq.transportista?.nombre ?? 'transportista')
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '')
-      .replace(/[^a-zA-Z0-9]+/g, '_')
-      .replace(/^_|_$/g, '')
-      .slice(0, 40);
+    let secuencial: number | null = null;
+    if (!liq.proveedorContrato?.trim()) {
+      secuencial = await this.prisma.liquidacion.count({
+        where: {
+          tenantId,
+          OR: [
+            { createdAt: { lt: liq.createdAt } },
+            { createdAt: liq.createdAt, id: { lte: liq.id } },
+          ],
+        },
+      });
+    }
     return {
       buffer,
-      filename: `Liquidacion_${slug || liq.id.slice(0, 8)}.pdf`,
+      filename: nombreArchivoLiquidacionContrato({
+        transportistaNombre: liq.transportista?.nombre,
+        proveedorContrato: liq.proveedorContrato,
+        secuencial,
+      }),
     };
   }
 

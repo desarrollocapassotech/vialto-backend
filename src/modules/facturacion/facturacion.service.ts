@@ -812,6 +812,7 @@ export class FacturacionService {
     query: Pick<
       FacturasPaginatedQueryDto,
       | "numero"
+      | "q"
       | "tipo"
       | "clienteId"
       | "viajeId"
@@ -828,6 +829,33 @@ export class FacturacionService {
     }
     if (query.tipo) where.tipo = query.tipo;
     if (query.clienteId) where.clienteId = query.clienteId;
+
+    // Buscador general (dic 2026): cada palabra tiene que aparecer en el número, el cliente
+    // (principal o de un viaje facturado) o un viaje de la factura (número / IDs propios).
+    const palabras = (query.q?.trim() ?? "").split(/\s+/).filter(Boolean).slice(0, 5);
+    if (palabras.length > 0) {
+      where.AND = palabras.map((palabra) => {
+        const c = { contains: palabra, mode: "insensitive" as const };
+        return {
+          OR: [
+            { numero: c },
+            { cliente: { nombre: c } },
+            { clientesViaje: { some: { cliente: { nombre: c } } } },
+            {
+              viajes: {
+                some: {
+                  OR: [
+                    { numero: c },
+                    { numeroIdentificacionPersonalizado: c },
+                    { idPropio2: c },
+                  ],
+                },
+              },
+            },
+          ],
+        };
+      });
+    }
 
     if (query.emisionDesde || query.emisionHasta) {
       where.fechaEmision = {};

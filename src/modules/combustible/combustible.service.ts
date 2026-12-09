@@ -6,6 +6,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { palabrasBusqueda } from "../../shared/util/busqueda-palabras.util";
 import { PrismaService } from "../../shared/prisma/prisma.service";
 import { CloudinaryService } from "../../shared/storage/cloudinary.service";
 import { NotificacionesCronService } from "../notificaciones/notificaciones-cron.service";
@@ -428,6 +429,7 @@ export class CombustibleService {
     sortBy?: string,
     sortDir?: "asc" | "desc",
     periodoSospechosas?: PeriodoSospechosas,
+    q?: string,
   ) {
     const safePage = Math.max(1, page);
     const safeLimit = Math.min(200, Math.max(1, limit));
@@ -452,6 +454,17 @@ export class CombustibleService {
       where["fecha"] = fechaWhere;
     }
 
+    // Buscador general: un OR por palabra (todas tienen que aparecer en algún campo).
+    const busqueda: Prisma.CargaCombustibleWhereInput[] = palabrasBusqueda(q).map((p) => ({
+      OR: [
+        { estacion: { contains: p, mode: "insensitive" } },
+        { formaPago: { contains: p, mode: "insensitive" } },
+        { vehiculo: { is: { patente: { contains: p, mode: "insensitive" } } } },
+        { chofer: { is: { nombre: { contains: p, mode: "insensitive" } } } },
+      ],
+    }));
+    if (busqueda.length) where["AND"] = busqueda;
+
     let dynamicOrderBy: any[];
     if (sortBy === "fecha_carga") {
       dynamicOrderBy = [{ fecha: sortDir || "desc" }, { createdAt: "desc" }, { id: "desc" }];
@@ -464,7 +477,11 @@ export class CombustibleService {
     // El período va en un AND aparte para combinarse con el filtro de fecha de la columna.
     const whereSospechosas = (periodo: PeriodoSospechosas) => {
       const rango = rangoPeriodoSospechosas(periodo);
-      return { ...where, sospechoso: true, ...(rango && { AND: [{ fecha: rango }] }) };
+      return {
+        ...where,
+        sospechoso: true,
+        ...(rango && { AND: [...busqueda, { fecha: rango }] }),
+      };
     };
     const whereListado = periodoSospechosas ? whereSospechosas(periodoSospechosas) : where;
     const include = {

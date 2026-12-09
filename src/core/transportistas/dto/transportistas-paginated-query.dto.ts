@@ -42,4 +42,9 @@ export class TransportistasPaginatedQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['true', 'false'])
   activo?: 'true' | 'false';
+
+  /** Buscador general: cada palabra tiene que aparecer en algún campo. */
+  @IsOptional()
+  @IsString()
+  q?: string;
 }

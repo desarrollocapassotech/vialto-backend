@@ -745,6 +745,29 @@ export class PlatformController {
   }
 
   @Roles("superadmin")
+  @Post("facturas/:id/anular")
+  @HttpCode(HttpStatus.OK)
+  anularFacturaSinArca(
+    @Param("id") id: string,
+    @Query("tenantId") tenantId: string | undefined,
+    @CurrentAuth() auth: AuthPayload,
+    @Body()
+    dto: import("../../modules/liquidaciones-arca/dto/anular-factura.dto").AnularFacturaDto,
+  ) {
+    return this.service.anularFacturaSinArca(tenantId, id, auth.userId, dto);
+  }
+
+  @Roles("superadmin")
+  @Get("facturas/:id/pdf-anulacion")
+  async getFacturaSinArcaPdfAnulacion(
+    @Param("id") id: string,
+    @Query("tenantId") tenantId: string | undefined,
+    @Res() res: Response,
+  ) {
+    return this.getFacturaPdfAnulacion(id, tenantId, res);
+  }
+
+  @Roles("superadmin")
   @Post("facturas/:id/marcar-cobrada")
   marcarFacturaComoCobrada(
     @Param("id") id: string,

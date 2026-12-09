@@ -21,6 +21,10 @@ export function formatNumeroInterno(n: number): string {
   return `${PREFIJO_NUMERO_INTERNO}${String(n).padStart(DIGITOS, '0')}`;
 }
 
+export function formatNumeroNcInterna(n: number): string {
+  return `NC-${String(n).padStart(6, '0')}`;
+}
+
 export function esNumeroInterno(numero: string | null | undefined): boolean {
   return /^INT-\d+$/.test(numero?.trim() ?? '');
 }

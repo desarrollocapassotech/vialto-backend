@@ -54,6 +54,7 @@ import { LiquidacionesService } from "../../modules/liquidaciones-arca/liquidaci
 import { LiquidacionPdfService } from "../../modules/liquidaciones-arca/liquidacion-pdf.service";
 import { LiquidacionContratoPdfService } from "../../modules/liquidaciones-arca/liquidacion-contrato-pdf.service";
 import { FacturaPdfService } from "../../modules/liquidaciones-arca/factura-pdf.service";
+import { AnularFacturaDto } from "../../modules/liquidaciones-arca/dto/anular-factura.dto";
 import { ConceptosLiquidacionService } from "../../modules/liquidaciones-arca/conceptos-liquidacion.service";
 import {
   CreateConceptoLiquidacionDto,
@@ -982,6 +983,16 @@ export class PlatformService {
   async removeFactura(tenantId: string | undefined, id: string) {
     const scopedTenantId = this.requiredTenantId(tenantId);
     return this.facturacionService.removeFactura(id, scopedTenantId);
+  }
+
+  async anularFacturaSinArca(
+    tenantId: string | undefined,
+    id: string,
+    userId: string,
+    dto: AnularFacturaDto,
+  ) {
+    const scopedTenantId = this.requiredTenantId(tenantId);
+    return this.facturacionService.anularFacturaSinArca(scopedTenantId, id, userId, dto);
   }
 
   async createPago(tenantId: string | undefined, dto: CreatePagoDto) {

@@ -292,11 +292,12 @@ export function computeEstadoFacturaLectura(args: {
   hoyReferencia?: Date | string | null;
 }): FacturaEstadoResult {
   let estado: FacturaEstadoLectura = "facturado";
-  if (args.tieneArca && !args.manual) {
+  if (args.arcaEstado === "anulado") {
+    estado = "anulado";
+  } else if (args.tieneArca && !args.manual) {
     if (args.arcaEstado == null) estado = "borrador";
     else if (args.arcaEstado === "pendiente_cae") estado = "esperando_afip";
     else if (args.arcaEstado === "error") estado = "error_afip";
-    else if (args.arcaEstado === "anulado") estado = "anulado";
   }
 
   const cobroOpts: FacturaCobroOpts = {

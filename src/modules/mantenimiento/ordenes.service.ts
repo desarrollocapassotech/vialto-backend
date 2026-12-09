@@ -33,6 +33,15 @@ const resumenOrden = {
   _count: { select: { items: true, planes: true } },
 } satisfies Prisma.OrdenTrabajoInclude;
 
+function parseFechaOrden(valor: string, hoy: Date = new Date()): Date {
+  const fecha = aDiaUtc(new Date(valor));
+  if (Number.isNaN(fecha.getTime())) throw new BadRequestException('La fecha del trabajo no es válida.');
+  if (fecha.getTime() > aDiaUtc(hoy).getTime()) {
+    throw new BadRequestException('La fecha del trabajo no puede ser futura.');
+  }
+  return fecha;
+}
+
 @Injectable()
 export class OrdenesService {
   constructor(
@@ -146,7 +155,14 @@ export class OrdenesService {
   // ── Escritura ────────────────────────────────────────────────────────────
 
   /** `origen`: solo para la OT que carga el chofer desde la app (`ORIGEN_CHOFER`); si no, se deduce de los planes. */
-  async create(tenantId: string, userId: string, dto: CreateOrdenTrabajoDto, origen?: typeof ORIGEN_CHOFER) {
+  async create(
+    tenantId: string,
+    userId: string,
+    dto: CreateOrdenTrabajoDto,
+    origen?: typeof ORIGEN_CHOFER,
+    hoy: Date = new Date(),
+  ) {
+    const fecha = parseFechaOrden(dto.fecha, hoy);
     const vehiculoPlanIds = dto.vehiculoPlanIds ?? [];
     await this.assertVehiculo(tenantId, dto.vehiculoId);
     await this.assertTaller(tenantId, dto.tallerId);
@@ -165,7 +181,7 @@ export class OrdenesService {
           origen: origen ?? (vehiculoPlanIds.length > 0 ? 'plan' : 'manual'),
           estado: 'cerrada',
           tallerId: dto.tallerId ?? null,
-          fecha: aDiaUtc(new Date(dto.fecha)),
+          fecha,
           km: dto.km ?? null,
           tareas: dto.tareas ?? [],
           descripcion: dto.descripcion || null,
@@ -190,9 +206,10 @@ export class OrdenesService {
     return { ...orden, warning: await this.warningKm(tenantId, orden) };
   }
 
-  async update(tenantId: string, id: string, dto: UpdateOrdenTrabajoDto) {
+  async update(tenantId: string, id: string, dto: UpdateOrdenTrabajoDto, hoy: Date = new Date()) {
     const actual = await this.findOne(tenantId, id);
     if (actual.estado === 'anulada') throw new ConflictException('La orden está anulada y no se puede editar.');
+    const fecha = dto.fecha !== undefined ? parseFechaOrden(dto.fecha, hoy) : undefined;
 
     const vehiculoId = dto.vehiculoId ?? actual.vehiculoId;
     if (dto.vehiculoId !== undefined && dto.vehiculoId !== actual.vehiculoId) {
@@ -221,7 +238,7 @@ export class OrdenesService {
       ...(dto.vehiculoId !== undefined ? { vehiculoId } : {}),
       ...(dto.tipo !== undefined ? { tipo: dto.tipo } : {}),
       ...(dto.tallerId !== undefined ? { tallerId: dto.tallerId || null } : {}),
-      ...(dto.fecha !== undefined ? { fecha: aDiaUtc(new Date(dto.fecha)) } : {}),
+      ...(fecha !== undefined ? { fecha } : {}),
       ...(dto.km !== undefined ? { km: dto.km } : {}),
       ...(dto.tareas !== undefined ? { tareas: dto.tareas } : {}),
       ...(dto.descripcion !== undefined ? { descripcion: dto.descripcion || null } : {}),

@@ -56,8 +56,10 @@ import { attachAnuladoPorNombres } from "../../shared/util/anulado-por-nombre.ut
 import { resolverComprobanteManual } from "../../shared/util/comprobante-manual.util";
 import {
   esNumeroInterno,
+  formatNumeroNcInterna,
   siguienteNumeroInterno,
 } from "../../shared/util/numero-interno.util";
+import { AnularFacturaDto } from "../liquidaciones-arca/dto/anular-factura.dto";
 import {
   generarTxtLibroIva,
   validarRangoLibroIva,
@@ -1281,6 +1283,9 @@ export class FacturacionService {
       select: { arcaEstado: true },
     });
     if (!factura) throw new NotFoundException("Factura no encontrada");
+    if (factura.arcaEstado === "anulado") {
+      throw new BadRequestException("No se puede editar una factura anulada.");
+    }
     if (factura.arcaEstado != null && (await this.tieneArca(tenantId))) {
       throw new BadRequestException(
         "Solo se puede editar una factura en borrador. Una factura emitida en ARCA se corrige anulándola y volviéndola a emitir.",
@@ -1575,6 +1580,20 @@ export class FacturacionService {
   }
 
   async removeFactura(id: string, tenantId: string) {
+    const factura = await this.prisma.factura.findFirst({
+      where: { id, tenantId },
+      select: { id: true, tipo: true, arcaEstado: true },
+    });
+    if (!factura) throw new NotFoundException("Factura no encontrada");
+    if (factura.arcaEstado === "anulado") {
+      throw new BadRequestException("No se puede eliminar una factura anulada.");
+    }
+    if (factura.tipo === "cliente" && !(await this.tieneArca(tenantId))) {
+      throw new BadRequestException(
+        "Los comprobantes emitidos se anulan con nota de crédito en lugar de eliminarse.",
+      );
+    }
+
     const viajesAfectados = await this.prisma.viaje.findMany({
       where: { facturaId: id, tenantId },
       select: { id: true },
@@ -1607,6 +1626,93 @@ export class FacturacionService {
       });
       return tx.factura.delete({ where: { id } });
     }, FACTURA_INTERACTIVE_TX);
+  }
+
+  /**
+   * Anula una factura emitida en una empresa sin integración ARCA generando una Nota de
+   * Crédito interna correlativa (`NC-000001`), liberando los viajes vinculados y
+   * compensando el movimiento en Cuenta corriente.
+   */
+  async anularFacturaSinArca(
+    tenantId: string,
+    id: string,
+    userId: string,
+    dto: AnularFacturaDto,
+  ) {
+    if (await this.tieneArca(tenantId)) {
+      throw new BadRequestException(
+        "Las empresas con ARCA deben anular comprobantes desde la integración con ARCA.",
+      );
+    }
+    const motivo = dto.motivo?.trim();
+    if (!motivo) {
+      throw new BadRequestException("El motivo de anulación es obligatorio.");
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      const factura = await tx.factura.findFirst({
+        where: { id, tenantId },
+        select: {
+          id: true,
+          tipo: true,
+          arcaEstado: true,
+          viajes: { select: { id: true } },
+          clientesViaje: { select: { viajeId: true } },
+        },
+      });
+      if (!factura) throw new NotFoundException("Factura no encontrada");
+      if (factura.tipo !== "cliente") {
+        throw new BadRequestException("Solo se pueden anular facturas de tipo cliente.");
+      }
+      if (factura.arcaEstado === "anulado") {
+        throw new BadRequestException("Esta factura ya está anulada.");
+      }
+
+      const agg = await tx.factura.aggregate({
+        where: {
+          tenantId,
+          anulacionCae: null,
+          anulacionCbteNro: { not: null },
+        },
+        _max: { anulacionCbteNro: true },
+      });
+      const ncNro = (agg._max.anulacionCbteNro ?? 0) + 1;
+      const anuladoAt = new Date();
+
+      await tx.factura.update({
+        where: { id },
+        data: {
+          arcaEstado: "anulado",
+          arcaError: null,
+          anulacionCbteTipo: null,
+          anulacionCbteNro: ncNro,
+          anulacionPtoVenta: null,
+          anulacionCae: null,
+          anulacionCaeFechaVto: null,
+          anulacionFecha: anuladoAt,
+          motivoAnulacion: motivo,
+          anuladoPor: userId,
+          anuladoAt,
+        },
+      });
+
+      const viajeIdsToSync = Array.from(
+        new Set([
+          ...factura.viajes.map((v) => v.id),
+          ...(factura.clientesViaje?.map((vc) => vc.viajeId) ?? []),
+        ]),
+      );
+      await syncFacturacionEstadoViajes(tx, tenantId, viajeIdsToSync, {
+        facturaId: id,
+      });
+
+      await anularCargoFacturaCc(tx, tenantId, id, {
+        concepto: "Anulación (Nota de Crédito)",
+        numeroComprobante: formatNumeroNcInterna(ncNro),
+      });
+    }, FACTURA_INTERACTIVE_TX);
+
+    return this.findFactura(id, tenantId);
   }
 
   listPagos(tenantId: string, facturaId?: string) {

@@ -115,10 +115,10 @@ export function mapFacturacionEstado(
   tieneArca: boolean,
 ): ViajeFacturacionEstado {
   if (!factura) return 'sin_facturar';
+  if (factura.arcaEstado === 'anulado') return 'anulado';
   if (tieneArca && !factura.manual) {
     if (factura.arcaEstado === 'pendiente_cae') return 'esperando_afip';
     if (factura.arcaEstado === 'error') return 'error_afip';
-    if (factura.arcaEstado === 'anulado') return 'anulado';
     if (factura.arcaEstado == null && !factura.numero?.trim()) return 'borrador';
   }
   return cobrado ? 'cobrado' : 'facturado';

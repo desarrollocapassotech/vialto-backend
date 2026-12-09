@@ -1,11 +1,15 @@
 import {
   BadRequestException,
-  Body, Controller, Delete, Get, Param, Patch, Post, Query, UploadedFile, UseGuards, UseInterceptors,
+  Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, Res, UploadedFile, UseGuards, UseInterceptors,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { ApiTags, ApiBearerAuth, ApiOperation } from '@nestjs/swagger';
 import { FacturacionService } from './facturacion.service';
+import { FacturaPdfService } from '../liquidaciones-arca/factura-pdf.service';
+import { AnularFacturaDto } from '../liquidaciones-arca/dto/anular-factura.dto';
+import { contentDispositionAdjunto } from '../../shared/util/nombre-archivo-comprobante.util';
 import { CreateFacturaDto } from './dto/create-factura.dto';
 import { UpdateFacturaDto } from './dto/update-factura.dto';
 import { CreatePagoDto } from './dto/create-pago.dto';
@@ -26,7 +30,10 @@ import { assertTenantId } from '../../shared/util/assert-tenant';
 @UseGuards(ClerkAuthGuard, TenantGuard, RolesGuard, ModuleGuard)
 @RequireModule('facturacion', 'emision-facturas-arca')
 export class FacturacionController {
-  constructor(private readonly service: FacturacionService) {}
+  constructor(
+    private readonly service: FacturacionService,
+    private readonly facturaPdfService: FacturaPdfService,
+  ) {}
 
   @ApiOperation({ summary: 'Listar facturas (opcionalmente filtrar por cliente)' })
   @Get('facturas')
@@ -132,6 +139,40 @@ export class FacturacionController {
   removeFactura(@Param('id') id: string, @CurrentAuth() auth: AuthPayload) {
     assertTenantId(auth.tenantId);
     return this.service.removeFactura(id, auth.tenantId);
+  }
+
+  @ApiOperation({ summary: 'Anular factura sin ARCA generando Nota de Crédito interna' })
+  @Post('facturas/:id/anular')
+  @HttpCode(HttpStatus.OK)
+  @Roles('admin', 'superadmin')
+  anularFactura(
+    @Param('id') id: string,
+    @Body() dto: AnularFacturaDto,
+    @CurrentAuth() auth: AuthPayload,
+  ) {
+    assertTenantId(auth.tenantId);
+    return this.service.anularFacturaSinArca(auth.tenantId, id, auth.userId, dto);
+  }
+
+  @ApiOperation({ summary: 'Descargar PDF de Nota de Crédito de anulación' })
+  @Get('facturas/:id/pdf-anulacion')
+  @Roles('admin', 'member', 'superadmin')
+  async getFacturaPdfAnulacion(
+    @Param('id') id: string,
+    @CurrentAuth() auth: AuthPayload,
+    @Res() res: Response,
+  ) {
+    assertTenantId(auth.tenantId);
+    const { buffer, filename } = await this.facturaPdfService.generateNotaCredito(
+      auth.tenantId,
+      id,
+    );
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': contentDispositionAdjunto(filename),
+      'Content-Length': String(buffer.length),
+    });
+    res.end(buffer);
   }
 
   @ApiOperation({

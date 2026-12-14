@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { whereBusquedaPalabras } from '../../shared/util/busqueda-palabras.util';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { CreateChoferDto } from './dto/create-chofer.dto';
 import { UpdateChoferDto } from './dto/update-chofer.dto';
@@ -45,6 +46,9 @@ export class ChoferesService {
 
     const dni = query.dni?.trim();
     if (dni) where.dni = { contains: dni, mode: 'insensitive' };
+
+    const busqueda = whereBusquedaPalabras<Prisma.ChoferWhereInput>(query.q, ['nombre', 'dni', 'cuit', 'telefono']);
+    if (busqueda.length) where.AND = busqueda;
 
     const filtroActivo = query.filtroActivo ?? 'todos';
     if (filtroActivo === 'activos') where.activo = true;

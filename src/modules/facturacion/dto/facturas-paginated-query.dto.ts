@@ -50,6 +50,13 @@ export class FacturasPaginatedQueryDto {
   @MaxLength(120)
   numero?: string;
 
+  /** Buscador general de la grilla: número, cliente o viaje (número / ID propio). */
+  @IsOptional()
+  @Transform(({ value }) => firstQueryString(value))
+  @IsString()
+  @MaxLength(200)
+  q?: string;
+
   /** Siempre "cliente" — el pago a transportistas externos se gestiona en Liquidaciones, no como Factura. */
   @IsOptional()
   @Transform(({ value }) => firstQueryString(value))

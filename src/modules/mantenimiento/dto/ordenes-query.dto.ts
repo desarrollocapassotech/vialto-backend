@@ -34,6 +34,12 @@ export class OrdenesQueryDto extends PaginationQueryDto {
   @IsDateString()
   hasta?: string;
 
+  /** Buscador general: patente, taller, n° de orden, descripción o detalle de los costos. */
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  q?: string;
+
   /** Solo superadmin: empresa sobre la que opera. */
   @ApiPropertyOptional()
   @IsOptional()

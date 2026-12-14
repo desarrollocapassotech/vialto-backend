@@ -91,6 +91,8 @@ import {
   buildViajesPrismaOrderBy,
   claveOrdenEscaneado,
   claveOrdenEtapa,
+  claveOrdenFacturacion,
+  claveOrdenLiquidacion,
   claveOrdenRemitoFisico,
   compareViajesFechaAr,
   compareViajesOrdenNullable,
@@ -1276,6 +1278,8 @@ export class ViajesService {
           numeroIdentificacionPersonalizado: true,
           idPropio2: true,
           etapa: true,
+          facturacionEstado: true,
+          liquidacionEstado: true,
           origen: true,
           destino: true,
           observaciones: true,
@@ -1357,6 +1361,10 @@ export class ViajesService {
           return [claveOrdenEscaneado(row.escaneado)];
         case "etapa":
           return [claveOrdenEtapa(row.etapa)];
+        case "facturacion":
+          return [claveOrdenFacturacion(row.facturacionEstado)];
+        case "liquidacion":
+          return [claveOrdenLiquidacion(row.liquidacionEstado)];
         case "observaciones":
           return [row.observaciones];
       }

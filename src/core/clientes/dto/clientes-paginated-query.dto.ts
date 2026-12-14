@@ -13,4 +13,9 @@ export class ClientesPaginatedQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsString()
   pais?: string;
+
+  /** Buscador general: cada palabra tiene que aparecer en algún campo. */
+  @IsOptional()
+  @IsString()
+  q?: string;
 }

@@ -22,4 +22,9 @@ export class VehiculosPaginatedQueryDto extends PaginationQueryDto {
   @IsOptional()
   @IsIn(['todos', 'activos', 'inactivos'])
   filtroActivo?: 'todos' | 'activos' | 'inactivos';
+
+  /** Buscador general: cada palabra tiene que aparecer en algún campo. */
+  @IsOptional()
+  @IsString()
+  q?: string;
 }

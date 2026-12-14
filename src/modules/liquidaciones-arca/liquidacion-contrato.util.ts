@@ -118,6 +118,33 @@ export function encabezadoContratoProveedor(proveedorContrato?: string | null): 
   };
 }
 
+/**
+ * Arma el nombre de archivo del PDF de liquidación comercial (contrato):
+ * - Con proveedor elegido: `<transportista> - <proveedor>.pdf`
+ * - Sin proveedor: `<transportista> - <secuencial con 4 dígitos>.pdf`
+ * Sanitiza solo caracteres inválidos para nombres de archivo (`\ / : * ? " < > |`),
+ * conservando espacios y tildes.
+ */
+export function nombreArchivoLiquidacionContrato(args: {
+  transportistaNombre?: string | null;
+  proveedorContrato?: string | null;
+  secuencial?: number | null;
+}): string {
+  const limpiar = (v: string | null | undefined) =>
+    (v ?? '')
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const transportista = limpiar(args.transportistaNombre) || 'Transportista';
+  const proveedor = limpiar(args.proveedorContrato);
+  if (proveedor) {
+    return `${transportista} - ${proveedor}.pdf`;
+  }
+  const nro = args.secuencial != null && args.secuencial > 0 ? args.secuencial : 1;
+  return `${transportista} - ${String(nro).padStart(4, '0')}.pdf`;
+}
+
 export function crtMicRemitoDesdeDocumento(documentoAduanero: unknown): {
   crt: string | null;
   mic: string | null;

@@ -53,11 +53,11 @@ test('bug de re-facturación: factura anulada vuelve a estar disponible (fix his
   assert.equal(mapFacturacionEstado({ arcaEstado: 'anulado' }, true, true), 'anulado');
 });
 
-test('tenant sin ARCA: ignora arcaEstado colgado de datos de prueba o módulo desactivado', () => {
+test('tenant sin ARCA: ignora pendiente_cae/error pero respeta anulado', () => {
   assert.equal(mapFacturacionEstado({ arcaEstado: 'pendiente_cae' }, false, false), 'facturado');
   assert.equal(mapFacturacionEstado({ arcaEstado: 'error' }, false, false), 'facturado');
-  assert.equal(mapFacturacionEstado({ arcaEstado: 'anulado' }, false, false), 'facturado');
-  assert.equal(mapFacturacionEstado({ arcaEstado: 'anulado' }, true, false), 'cobrado');
+  assert.equal(mapFacturacionEstado({ arcaEstado: 'anulado' }, false, false), 'anulado');
+  assert.equal(mapFacturacionEstado({ arcaEstado: 'anulado' }, true, false), 'anulado');
 });
 
 test('liquidación con ARCA: mapeo de estados AFIP', () => {

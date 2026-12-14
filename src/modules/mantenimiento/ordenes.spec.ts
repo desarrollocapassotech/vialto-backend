@@ -264,6 +264,15 @@ const base = { vehiculoId: 'v1', tipo: 'preventivo', fecha: '2026-10-01' };
     );
   });
 
+  await test('alta y edición: fecha futura o inválida → 400; fecha de hoy → OK', async () => {
+    const { svc } = crearMock();
+    const hoy = d('2026-10-01');
+    await assert.rejects(svc.create(T, 'u1', { ...base, fecha: '2026-10-02' }, undefined, hoy), BadRequestException);
+    await assert.rejects(svc.create(T, 'u1', { ...base, fecha: 'no-es-fecha' }, undefined, hoy), BadRequestException);
+    const o = await svc.create(T, 'u1', { ...base, fecha: '2026-10-01' }, undefined, hoy);
+    await assert.rejects(svc.update(T, o.id, { fecha: '2026-10-02' }, hoy), BadRequestException);
+  });
+
   if (fallos > 0) {
     console.error(`\n${fallos} prueba(s) fallaron`);
     process.exit(1);

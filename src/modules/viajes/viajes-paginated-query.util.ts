@@ -111,6 +111,8 @@ export const VIAJES_SORT_FIELDS = [
   "remito_fisico",
   "escaneado",
   "etapa",
+  "facturacion",
+  "liquidacion",
   "observaciones",
 ] as const;
 
@@ -133,6 +135,8 @@ export const VIAJES_SORT_FIELDS_TEXTO = [
   "remito_fisico",
   "escaneado",
   "etapa",
+  "facturacion",
+  "liquidacion",
   "observaciones",
 ] as const satisfies readonly ViajesSortField[];
 
@@ -181,10 +185,11 @@ export function extractViajesRemitoYCargaFiltros(
       | "remitoFisico"
       | "escaneado"
       | "producto"
+      | "q"
     >
   >,
 ) {
-  const text = (key: "numeroContenedor" | "despacho" | "numeroRemito" | "producto") => {
+  const text = (key: "numeroContenedor" | "despacho" | "numeroRemito" | "producto" | "q") => {
     const v = (readParam(key) ?? query[key])?.trim();
     return v ? v : undefined;
   };
@@ -197,6 +202,7 @@ export function extractViajesRemitoYCargaFiltros(
     ),
     escaneado: parseEscaneadoFiltro(readParam("escaneado") ?? query.escaneado),
     producto: text("producto"),
+    q: text("q"),
   };
 }
 
@@ -235,6 +241,39 @@ const ETAPA_ORDEN: Record<string, string> = {
   finalizado: "3",
   cancelado: "4",
 };
+
+/** Facturación y liquidación del viaje en orden del circuito (íconos de la columna Etapa). */
+const FACTURACION_ORDEN: Record<string, string> = {
+  sin_facturar: "1",
+  borrador: "2",
+  esperando_afip: "3",
+  facturado: "4",
+  cobrado: "5",
+  error_afip: "6",
+  anulado: "7",
+};
+
+const LIQUIDACION_ORDEN: Record<string, string> = {
+  sin_liquidar: "1",
+  borrador: "2",
+  esperando_afip: "3",
+  liquidado: "4",
+  error_afip: "5",
+  anulado: "6",
+};
+
+export function claveOrdenFacturacion(estado: string | null | undefined): string | null {
+  const e = estado?.trim().toLowerCase();
+  if (!e) return null;
+  return FACTURACION_ORDEN[e] ?? `9${e}`;
+}
+
+/** Sin estado (viaje sin transportista externo) va al final, como todo vacío. */
+export function claveOrdenLiquidacion(estado: string | null | undefined): string | null {
+  const e = estado?.trim().toLowerCase();
+  if (!e) return null;
+  return LIQUIDACION_ORDEN[e] ?? `9${e}`;
+}
 
 export function claveOrdenEtapa(etapa: string | null | undefined): string | null {
   const e = etapa?.trim().toLowerCase();
@@ -490,6 +529,36 @@ export function buildViajesPaginatedWhere(
         { clientesViaje: { some: { productosCliente: { some: matchLinea } } } },
       ],
     });
+  }
+
+  // Buscador general (dic 2026): un solo texto que matchea lo que se ve en la fila (número,
+  // IDs propios, clientes, transportistas, chofer, origen/destino, remito, contenedor,
+  // observaciones). Cada palabra tiene que aparecer en algún campo ("agnone rosario").
+  const qBuscar = query.q?.trim();
+  if (qBuscar) {
+    const palabras = qBuscar.split(/\s+/).filter(Boolean).slice(0, 5);
+    for (const palabra of palabras) {
+      const c = { contains: palabra, mode };
+      pushAnd({
+        OR: [
+          { numero: c },
+          { numeroIdentificacionPersonalizado: c },
+          { idPropio2: c },
+          { origen: c },
+          { destino: c },
+          { numeroRemito: c },
+          { numeroContenedor: c },
+          { despacho: c },
+          { observaciones: c },
+          { cliente: { nombre: c } },
+          { clientesViaje: { some: { cliente: { nombre: c } } } },
+          { transportista: { nombre: c } },
+          { transportistaEfectivo: { nombre: c } },
+          { chofer: { nombre: c } },
+          { destinosViaje: { some: { etiqueta: c } } },
+        ],
+      });
+    }
   }
 
   return where;

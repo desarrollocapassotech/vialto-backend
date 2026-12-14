@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { whereBusquedaPalabras } from '../../shared/util/busqueda-palabras.util';
 import { PrismaService } from '../../shared/prisma/prisma.service';
 import { CreateClienteDto } from './dto/create-cliente.dto';
 import { UpdateClienteDto } from './dto/update-cliente.dto';
@@ -36,6 +37,9 @@ export class ClientesService {
 
     const pais = query.pais?.trim();
     if (pais) where.pais = { equals: pais, mode: 'insensitive' };
+
+    const busqueda = whereBusquedaPalabras<Prisma.ClienteWhereInput>(query.q, ['nombre', 'idFiscal', 'email', 'telefono']);
+    if (busqueda.length) where.AND = busqueda;
 
     const [total, items] = await this.prisma.$transaction([
       this.prisma.cliente.count({ where }),

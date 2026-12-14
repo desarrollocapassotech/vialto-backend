@@ -90,6 +90,8 @@ export class CombustibleController {
     @Query("sortDir") sortDir?: "asc" | "desc",
     /** Filtro rápido "Cargas sospechosas": todas | este_mes | mes_anterior | ultimos_3_meses. */
     @Query("sospechoso") sospechoso?: string,
+    /** Buscador general: patente, chofer, estación o forma de pago (cada palabra en algún campo). */
+    @Query("q") q?: string,
   ) {
     const id = this.requiredTenantId(tenantId, current);
     return this.service.findAll(
@@ -105,6 +107,7 @@ export class CombustibleController {
       sortBy,
       sortDir,
       PERIODOS_SOSPECHOSAS.find((p) => p === sospechoso),
+      typeof q === "string" ? q.slice(0, 200) : undefined,
     );
   }
 

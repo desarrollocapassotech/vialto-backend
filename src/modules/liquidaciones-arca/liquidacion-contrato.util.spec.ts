@@ -16,6 +16,7 @@ const assert = {
 import {
   buildLiquidacionContratoTotales,
   encabezadoContratoProveedor,
+  nombreArchivoLiquidacionContrato,
   resolverDocsViajeContrato,
   resolverIdsPersonalizadosViaje,
   resolverTenantIdConfig,
@@ -502,6 +503,36 @@ test('liquidación sin viajes maneja grupos vacíos sin errores', () => {
   assert.equal(t.netoGravado, 0);
   assert.equal(t.totalFlete, 0);
   assert.equal(t.totalAPagar, 0);
+});
+
+test('nombreArchivoLiquidacionContrato usa transportista y proveedor cuando hay proveedor elegido', () => {
+  assert.equal(
+    nombreArchivoLiquidacionContrato({
+      transportistaNombre: 'Transporte del Sur S.R.L.',
+      proveedorContrato: 'Logística Norte',
+      secuencial: 12,
+    }),
+    'Transporte del Sur S.R.L. - Logística Norte.pdf',
+  );
+});
+
+test('nombreArchivoLiquidacionContrato usa secuencial con ceros si no hay proveedor', () => {
+  assert.equal(
+    nombreArchivoLiquidacionContrato({
+      transportistaNombre: 'Juan Pérez',
+      proveedorContrato: '   ',
+      secuencial: 7,
+    }),
+    'Juan Pérez - 0007.pdf',
+  );
+  assert.equal(
+    nombreArchivoLiquidacionContrato({
+      transportistaNombre: 'A/B:C',
+      proveedorContrato: null,
+      secuencial: null,
+    }),
+    'A-B-C - 0001.pdf',
+  );
 });
 
 console.log('liquidacion-contrato.util.spec.ts OK');

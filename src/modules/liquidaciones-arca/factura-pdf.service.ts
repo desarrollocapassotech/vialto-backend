@@ -25,6 +25,7 @@ import {
   nombreArchivoComprobante,
   tipoComprobanteLegible,
 } from '../../shared/util/nombre-archivo-comprobante.util';
+import { formatNumeroNcInterna } from '../../shared/util/numero-interno.util';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PrismaAny = any;
@@ -87,6 +88,8 @@ type ViajeParaDetalle = {
 };
 
 type TenantPdfConfig = {
+  name?: string | null;
+  idFiscal?: string | null;
   idPropio2Habilitado: boolean;
   idPropio2Label: string | null;
   unidadCantidadViajes: string;
@@ -282,6 +285,8 @@ export class FacturaPdfService {
     const tenantPdfConfig = await this.prisma.tenant.findUnique({
       where: { clerkOrgId: tenantId },
       select: {
+        name: true,
+        idFiscal: true,
         idPropio2Habilitado: true,
         idPropio2Label: true,
         unidadCantidadViajes: true,
@@ -309,7 +314,6 @@ export class FacturaPdfService {
     if (kind === 'nc') {
       if (
         facturaExt.arcaEstado !== 'anulado' ||
-        !facturaExt.anulacionCae ||
         !facturaExt.anulacionCbteNro
       ) {
         throw new BadRequestException(
@@ -317,6 +321,8 @@ export class FacturaPdfService {
         );
       }
     }
+
+    const esSinArca = kind === 'nc' && !facturaExt.anulacionCae;
 
       const drawCbteTipo =
       kind === 'nc'
@@ -420,12 +426,14 @@ export class FacturaPdfService {
       tenantPdfConfig,
     );
 
-    const filename = nombreArchivoComprobante(
-      tipoComprobanteLegible(drawCbteTipo),
-      drawPtoVenta,
-      drawCbteNro,
-      String(factura.numero ?? '').slice(0, 20) || 'borrador',
-    );
+    const filename = esSinArca
+      ? `Nota de Crédito ${formatNumeroNcInterna(drawCbteNro!)}.pdf`
+      : nombreArchivoComprobante(
+          tipoComprobanteLegible(drawCbteTipo),
+          drawPtoVenta,
+          drawCbteNro,
+          String(factura.numero ?? '').slice(0, 20) || 'borrador',
+        );
 
     return { buffer, filename };
   }
@@ -600,8 +608,9 @@ export class FacturaPdfService {
     kind: 'factura' | 'nc' = 'factura',
     tenantPdfConfig: TenantPdfConfig = null,
   ): Promise<Buffer> {
+    const esSinArca = kind === 'nc' && !facturaExt.anulacionCae;
     // Ambiente desde ArcaConfig del tenant (misma condición que PDF CVLP).
-    const showTestWatermark = shouldShowHomologacionWatermark(config?.ambiente);
+    const showTestWatermark = !esSinArca && shouldShowHomologacionWatermark(config?.ambiente);
     return new Promise((resolve, reject) => {
       try {
         const doc = new PDFDocument({ size: 'A4', margin: 0, autoFirstPage: true });
@@ -659,6 +668,7 @@ export class FacturaPdfService {
     kind: 'factura' | 'nc',
     tenantPdfConfig: TenantPdfConfig = null,
   ) {
+    const esSinArca = kind === 'nc' && !facturaExt.anulacionCae;
     const M = MARGIN;
     const CW = COL_W;
     let y = M;
@@ -688,7 +698,7 @@ export class FacturaPdfService {
       // Mitad izquierda, sin pisar el recuadro de la letra.
       const colX = M + 8;
       const colW = CW / 2 - BOX_W / 2 - 16;
-      const emisor = config?.razonSocial ?? '';
+      const emisor = config?.razonSocial || tenantPdfConfig?.name || '';
 
       // Arriba: el logo (si hay) o la razón social destacada, centrados como en ARCA.
       let logoOk = false;
@@ -738,17 +748,23 @@ export class FacturaPdfService {
       // Recuadro de la letra (RG 1415: solo letra + código), centrado en la hoja.
       const boxX = midX - BOX_W / 2;
       doc.rect(boxX, y, BOX_W, BOX_H).fillAndStroke('#fff', col.linea('#000'));
-      doc.fontSize(26).font('Helvetica-Bold').fillColor(col.texto('#000'))
-        .text(letra, boxX, y + 3, { width: BOX_W, align: 'center' });
-      doc.fontSize(6.5).font('Helvetica-Bold').fillColor('#000')
-        .text(`COD. ${String(cbteTipo).padStart(2, '0')}`, boxX, y + BOX_H - 10, { width: BOX_W, align: 'center' });
+      if (esSinArca) {
+        doc.fontSize(20).font('Helvetica-Bold').fillColor(col.texto('#000'))
+          .text('NC', boxX, y + 11, { width: BOX_W, align: 'center' });
+      } else {
+        doc.fontSize(26).font('Helvetica-Bold').fillColor(col.texto('#000'))
+          .text(letra, boxX, y + 3, { width: BOX_W, align: 'center' });
+        doc.fontSize(6.5).font('Helvetica-Bold').fillColor('#000')
+          .text(`COD. ${String(cbteTipo).padStart(2, '0')}`, boxX, y + BOX_H - 10, { width: BOX_W, align: 'center' });
+      }
     }
 
     {
       const titleX = midX + BOX_W / 2 + 12;
       const titleW = M + CW - titleX - 8;
+      const tituloDoc = esSinArca ? 'NOTA DE CRÉDITO' : `${TITULO_POR_TIPO[cbteTipo] ?? 'FACTURA'} ${letra}`;
       doc.fontSize(18).font('Helvetica-Bold').fillColor(col.texto('#000'))
-        .text(`${TITULO_POR_TIPO[cbteTipo] ?? 'FACTURA'} ${letra}`, titleX, y + 8, { width: titleW });
+        .text(tituloDoc, titleX, y + 8, { width: titleW });
 
       // "Etiqueta: valor" con la etiqueta en negrita, como el comprobante de ARCA.
       const linea = (label: string, valor: string, x: number, ly: number, w: number) => {
@@ -759,7 +775,9 @@ export class FacturaPdfService {
       };
 
       let dy = y + 38;
-      if (facturaExt.cbteNro && facturaExt.ptoVenta) {
+      if (esSinArca && facturaExt.anulacionCbteNro) {
+        linea('Número', formatNumeroNcInterna(facturaExt.anulacionCbteNro), titleX, dy, titleW);
+      } else if (facturaExt.cbteNro && facturaExt.ptoVenta) {
         const mitad = titleW / 2;
         linea('Punto de Venta', String(facturaExt.ptoVenta).padStart(5, '0'), titleX, dy, mitad);
         linea('Comp. Nro', String(facturaExt.cbteNro).padStart(8, '0'), titleX + mitad, dy, mitad);
@@ -768,12 +786,17 @@ export class FacturaPdfService {
       }
       dy += 12;
       linea('Fecha de Emisión', fmtDate(factura.fechaEmision), titleX, dy, titleW);
-      dy += 18;
-      linea('CUIT', String(config?.cuitEmisor ?? ''), titleX, dy, titleW);
-      dy += 12;
-      linea('Ingresos Brutos', String(config?.ingBrutos ?? config?.cuitEmisor ?? ''), titleX, dy, titleW);
-      dy += 12;
-      linea('Fecha de Inicio de Actividades', String(config?.inicActEmisor ?? ''), titleX, dy, titleW);
+      const cuitEmisor = String(config?.cuitEmisor || tenantPdfConfig?.idFiscal || '');
+      if (!esSinArca || cuitEmisor) {
+        dy += 18;
+        linea('CUIT', cuitEmisor, titleX, dy, titleW);
+      }
+      if (!esSinArca) {
+        dy += 12;
+        linea('Ingresos Brutos', String(config?.ingBrutos ?? config?.cuitEmisor ?? ''), titleX, dy, titleW);
+        dy += 12;
+        linea('Fecha de Inicio de Actividades', String(config?.inicActEmisor ?? ''), titleX, dy, titleW);
+      }
     }
 
     y += hdrH + 2;
@@ -867,7 +890,7 @@ export class FacturaPdfService {
 
     // Clase B (factura y NC): como el comprobante de ARCA, el IVA no se discrimina — precios
     // con IVA incluido y el IVA contenido en una leyenda al pie (Ley 27.743).
-    const esClaseB = letra === 'B';
+    const esClaseB = !esSinArca && letra === 'B';
 
     // Sin columna "Producto" (absorbida por "Detalle"): su ancho pasa a esa columna.
     const colWidths = esClaseB ? [319.28, 60, 80, 80] : [257.28, 40, 65, 65, 42, 70];
@@ -973,7 +996,15 @@ export class FacturaPdfService {
       y += rowH;
     }
 
-    if (asociados.length > 0) {
+    if (esSinArca && factura.numero?.trim()) {
+      y += 8;
+      doc.fontSize(8).font('Helvetica-Bold').fillColor('#000')
+        .text('Comprobantes asociados', M, y, { width: CW });
+      y += 14;
+      doc.fontSize(7.5).font('Helvetica').fillColor('#333')
+        .text(`Factura N° ${factura.numero.trim()}`, M + 4, y, { width: CW - 8 });
+      y += 12;
+    } else if (asociados.length > 0) {
       y += 8;
       doc.fontSize(8).font('Helvetica-Bold').fillColor('#000')
         .text('Comprobantes asociados', M, y, { width: CW });
@@ -1020,15 +1051,17 @@ export class FacturaPdfService {
       const footerBoxH = 70;
       doc.rect(M, footerBoxY, CW, footerBoxH).stroke(col.linea('#aaa'));
 
-      if (qrBuffer) {
-        doc.image(qrBuffer, M + 4, footerBoxY + 4, { width: 62, height: 62 });
-      }
+      if (!esSinArca) {
+        if (qrBuffer) {
+          doc.image(qrBuffer, M + 4, footerBoxY + 4, { width: 62, height: 62 });
+        }
 
-      doc.fontSize(10).font('Helvetica-Bold').fillColor('#000')
-        .text('ARCA', M + 72, footerBoxY + 14, { width: 150 });
-      doc.fontSize(6).font('Helvetica').fillColor('#555')
-        .text('AGENCIA DE RECAUDACIÓN', M + 72, footerBoxY + 27, { width: 150 })
-        .text('Y CONTROL ADUANERO', M + 72, footerBoxY + 34, { width: 150 });
+        doc.fontSize(10).font('Helvetica-Bold').fillColor('#000')
+          .text('ARCA', M + 72, footerBoxY + 14, { width: 150 });
+        doc.fontSize(6).font('Helvetica').fillColor('#555')
+          .text('AGENCIA DE RECAUDACIÓN', M + 72, footerBoxY + 27, { width: 150 })
+          .text('Y CONTROL ADUANERO', M + 72, footerBoxY + 34, { width: 150 });
+      }
 
       const totX = M + CW - 200;
       const labelW = 120;
@@ -1054,13 +1087,15 @@ export class FacturaPdfService {
 
       currentY = Math.max(currentY, footerBoxY + 52);
 
-      if (facturaExt.cae) {
-        doc.fontSize(7.5).font('Helvetica').fillColor('#000')
-          .text(`CAE N°: ${facturaExt.cae}`, totX, currentY, { width: 190 })
-          .text(`Vto CAE: ${fmtDate(facturaExt.caeFechaVto)}`, totX, currentY + 10, { width: 190 });
-      } else {
-        doc.fontSize(7.5).font('Helvetica').fillColor('#999')
-          .text('Pendiente de emisión (sin CAE)', totX, currentY, { width: 190 });
+      if (!esSinArca) {
+        if (facturaExt.cae) {
+          doc.fontSize(7.5).font('Helvetica').fillColor('#000')
+            .text(`CAE N°: ${facturaExt.cae}`, totX, currentY, { width: 190 })
+            .text(`Vto CAE: ${fmtDate(facturaExt.caeFechaVto)}`, totX, currentY + 10, { width: 190 });
+        } else {
+          doc.fontSize(7.5).font('Helvetica').fillColor('#999')
+            .text('Pendiente de emisión (sin CAE)', totX, currentY, { width: 190 });
+        }
       }
     }
 

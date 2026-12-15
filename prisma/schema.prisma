@@ -181,6 +181,31 @@ model Tenant {
   transportistaLabelPlural        String?
   createdAt                       DateTime @default(now())
 
+  // ── Prueba gratis por autoservicio (funnel vialto.uno/combustible, dic 2026) ──
+  /**
+   * Estado comercial de la empresa: 'ACTIVE' (default, todas las empresas cargadas a mano) |
+   * 'TRIAL' (prueba gratis de autoservicio) | 'PAST_DUE' (pago vencido, fase 2) | 'CANCELED'.
+   * Con TRIAL vencida (trialEndsAt pasado) o CANCELED la empresa queda en solo lectura
+   * (ver `SoloLecturaInterceptor`). Ver `core/autoservicio`.
+   */
+  estadoSuscripcion               String    @default("ACTIVE")
+  /** Fin de la prueba gratis (solo con estadoSuscripcion = 'TRIAL'). */
+  trialEndsAt                     DateTime?
+  /** true = ya se le dio la extensión automática de 7 días (una sola vez). */
+  trialExtendido                  Boolean   @default(false)
+  /** 'autoservicio' = la creó el propio cliente desde la landing. null = alta manual. */
+  origenAlta                      String?
+  /** Datos de contacto de quien hizo el alta de autoservicio (aviso interno y mails de la prueba). */
+  contactoNombre                  String?
+  contactoEmail                   String?
+  contactoCelular                 String?
+  /** UTMs y click ids del primer contacto (utm_source, utm_medium, utm_campaign, utm_content, utm_term, fbclid, gclid, li_fat_id). */
+  origenUtm                       Json?
+  /** Cuándo llegó a 5 cargas de combustible reales (evento Activated). null = todavía no. */
+  activadoAt                      DateTime?
+  /** Mails automáticos de la prueba ya enviados ('dia1', 'dia3', 'dia10', 'extension', 'interno-vence'). */
+  trialMailsEnviados              String[]  @default([])
+
   clientes                   Cliente[]
   transportistas             Transportista[]
   choferes                   Chofer[]
@@ -224,6 +249,7 @@ model Tenant {
   notificacionConfigs        NotificacionConfig[]
   notificacionEnvios         NotificacionEnvio[]
 
+  @@index([estadoSuscripcion])
   @@map("tenants")
 }
 
@@ -338,6 +364,8 @@ model Chofer {
    * Chofer desactivado no puede loguearse en la app vialto-combustible (ver chofer-auth.service.ts / chofer-auth.guard.ts).
    */
   activo          Boolean        @default(true)
+  /** true = dato de ejemplo de la prueba gratis; se borra de un clic. */
+  esEjemplo       Boolean        @default(false)
   createdAt       DateTime       @default(now())
 
   viajes                   Viaje[]
@@ -409,6 +437,8 @@ model Vehiculo {
    * true si `patente` es un placeholder autogenerado (PENDIENTE-xxxxxx) porque todavía no se cargó la patente real.
    */
   patentePendiente  Boolean        @default(false)
+  /** true = dato de ejemplo de la prueba gratis; no cuenta para Activated y se borra de un clic. */
+  esEjemplo         Boolean        @default(false)
   createdAt         DateTime       @default(now())
 
   vehiculosViaje           ViajeVehiculo[]
@@ -1300,6 +1330,8 @@ model CargaCombustible {
   motivoSospecha String? // litros_extremo | importe_invalido | precio_litro_fuera_de_rango | km_delta_invalido
   litrosOriginal Float? // valor previo a la corrección automática de litros (regla ÷1000), null si nunca se corrigió
   kmOriginal     Int? // valor previo a la corrección automática de km (÷10 | ÷100 | ÷1000 validado contra vecinos), null si nunca se corrigió
+  /** true = carga de ejemplo de la prueba gratis; no cuenta para Activated y se borra de un clic. */
+  esEjemplo      Boolean @default(false)
 
   @@index([tenantId])
   @@index([tenantId, vehiculoId])

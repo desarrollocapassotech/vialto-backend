@@ -127,8 +127,14 @@ export class AutoservicioService {
           contactoEmail: email,
           contactoCelular: dto.celular,
           origenUtm: utm ?? Prisma.JsonNull,
-          // Solo Combustible: "/" va directo al módulo y no se ofrecen transportistas externos.
-          dashboardHabilitado: false,
+          // El inicio es el reporte de consumo: ranking por camión arriba de todo.
+          dashboardHabilitado: true,
+          dashboardBloques: [
+            'analisis-combustible-vehiculos',
+            'combustible-gasto',
+            'pendientes-combustible',
+            'analisis-combustible',
+          ],
           tipoFlota: 'propia',
         },
       });
@@ -261,7 +267,7 @@ export class AutoservicioService {
   async estado(tenantId: string) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { clerkOrgId: tenantId },
-      select: { estadoSuscripcion: true, trialEndsAt: true, activadoAt: true, origenAlta: true },
+      select: { estadoSuscripcion: true, trialEndsAt: true, trialExtendido: true, activadoAt: true, origenAlta: true },
     });
     if (!tenant) throw new NotFoundException('Empresa no encontrada');
     const [camionesReales, cargasReales, ejemplos] = await Promise.all([
@@ -273,6 +279,7 @@ export class AutoservicioService {
       estadoSuscripcion: tenant.estadoSuscripcion,
       trialEndsAt: tenant.trialEndsAt,
       diasRestantes: tenant.estadoSuscripcion === 'TRIAL' ? diasRestantes(tenant.trialEndsAt) : null,
+      trialExtendido: tenant.trialExtendido,
       soloLectura: estaEnSoloLectura(tenant),
       activado: tenant.activadoAt != null,
       onboarding: {

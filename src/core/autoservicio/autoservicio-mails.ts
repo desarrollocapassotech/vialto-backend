@@ -16,7 +16,7 @@ export type PasoPendiente = 'camion' | 'carga' | 'reporte';
 export function linkPaso(paso: PasoPendiente): string {
   if (paso === 'camion') return `${APP_URL}/#/vehiculos/nuevo?volver=combustible`;
   if (paso === 'carga') return `${APP_URL}/#/combustible?nuevaCarga=1`;
-  return `${APP_URL}/#/combustible`;
+  return `${APP_URL}/#/`;
 }
 
 const textoBoton: Record<PasoPendiente, string> = {

@@ -31,6 +31,7 @@ import { PadronModule } from './core/padron/padron.module';
 import { OdometroModule } from './core/odometro/odometro.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
 import { LeadsModule } from './core/leads/leads.module';
+import { AutoservicioModule } from './core/autoservicio/autoservicio.module';
 
 @Module({
   imports: [
@@ -65,6 +66,7 @@ import { LeadsModule } from './core/leads/leads.module';
     OdometroModule,
     NotificacionesModule,
     LeadsModule,
+    AutoservicioModule,
   ],
   controllers: [HealthController],
 })

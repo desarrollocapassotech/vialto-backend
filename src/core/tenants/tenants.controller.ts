@@ -70,7 +70,9 @@ export class TenantsController {
     summary: "Registrar org de Clerk en Vialto si aún no existe",
   })
   @Post(":orgId/ensure")
-  @UseGuards(OwnTenantOrAdminGuard)
+  // Solo superadmin: registra la org con TODOS los módulos. Con el alta de autoservicio
+  // abierta, un usuario que creara su propia org en Clerk podía llamarlo y quedarse con todo.
+  @Roles("superadmin")
   ensure(@Param("orgId") orgId: string) {
     return this.service.ensureRegistered(orgId);
   }

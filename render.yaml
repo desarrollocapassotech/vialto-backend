@@ -36,3 +36,13 @@ services:
         sync: false
       - key: RESEND_FROM_EMAIL
         value: "Vialto <notificaciones@vialto.uno>"
+      # Prueba gratis (autoservicio). Sin META_* la Conversions API no manda nada (solo loguea).
+      # TRIAL_AVISOS_EMAIL_TO: avisos internos de registros/vencimientos (default contacto@capasso.tech).
+      - key: META_PIXEL_ID
+        sync: false
+      - key: META_CAPI_TOKEN
+        sync: false
+      - key: META_TEST_EVENT_CODE
+        sync: false
+      - key: TRIAL_AVISOS_EMAIL_TO
+        sync: false

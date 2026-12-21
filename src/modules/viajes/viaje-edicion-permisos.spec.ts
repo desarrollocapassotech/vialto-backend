@@ -1,6 +1,7 @@
 import * as assert from "node:assert/strict";
 import { ForbiddenException } from "@nestjs/common";
 import { evaluarValorizacionViaje } from "./viaje-valorizacion.util";
+import { viajeBloqueaOtrosGastos } from "./viaje-estados";
 
 function test(name: string, fn: () => void) {
   try {
@@ -95,6 +96,84 @@ test("un viaje no valorizado no se bloquea para member aunque este finalizado", 
   };
 
   assert.doesNotThrow(() => validarPermisoEdicionViaje(viaje, "member"));
+});
+
+test("gastos adicionales permitidos en viaje sin facturar ni liquidar y no cancelado", () => {
+  assert.deepEqual(
+    viajeBloqueaOtrosGastos({
+      etapa: "en_curso",
+      facturacionEstado: "sin_facturar",
+      liquidacionEstado: "sin_liquidar",
+      clientesViaje: [{ facturacionEstado: "sin_facturar" }],
+    }),
+    { bloqueado: false, motivo: null },
+  );
+  assert.deepEqual(
+    viajeBloqueaOtrosGastos({
+      etapa: "finalizado",
+      facturacionEstado: "anulado",
+      liquidacionEstado: null,
+    }),
+    { bloqueado: false, motivo: null },
+  );
+});
+
+test("gastos adicionales bloqueados si el viaje está facturado (aunque no esté liquidado)", () => {
+  assert.deepEqual(
+    viajeBloqueaOtrosGastos({
+      etapa: "finalizado",
+      facturacionEstado: "facturado",
+      liquidacionEstado: "sin_liquidar",
+    }),
+    { bloqueado: true, motivo: "facturado" },
+  );
+  assert.deepEqual(
+    viajeBloqueaOtrosGastos({
+      etapa: "finalizado",
+      facturacionEstado: "cobrado",
+      liquidacionEstado: null,
+    }),
+    { bloqueado: true, motivo: "facturado" },
+  );
+});
+
+test("gastos adicionales bloqueados en viaje multi-cliente si cualquier cliente adicional está facturado", () => {
+  assert.deepEqual(
+    viajeBloqueaOtrosGastos({
+      etapa: "en_curso",
+      facturacionEstado: "sin_facturar",
+      liquidacionEstado: "sin_liquidar",
+      clientesViaje: [{ facturacionEstado: "facturado" }],
+    }),
+    { bloqueado: true, motivo: "facturado" },
+  );
+});
+
+test("gastos adicionales bloqueados si el viaje está liquidado o cancelado", () => {
+  assert.deepEqual(
+    viajeBloqueaOtrosGastos({
+      etapa: "finalizado",
+      facturacionEstado: "sin_facturar",
+      liquidacionEstado: "liquidado",
+    }),
+    { bloqueado: true, motivo: "liquidado" },
+  );
+  assert.deepEqual(
+    viajeBloqueaOtrosGastos({
+      etapa: "finalizado",
+      facturacionEstado: "facturado",
+      liquidacionEstado: "liquidado",
+    }),
+    { bloqueado: true, motivo: "facturado y liquidado" },
+  );
+  assert.deepEqual(
+    viajeBloqueaOtrosGastos({
+      etapa: "cancelado",
+      facturacionEstado: "sin_facturar",
+      liquidacionEstado: "sin_liquidar",
+    }),
+    { bloqueado: true, motivo: "cancelado" },
+  );
 });
 
 console.log("viaje-edicion-permisos.spec.ts: OK");

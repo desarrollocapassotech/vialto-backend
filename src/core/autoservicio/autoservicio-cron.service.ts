@@ -133,6 +133,10 @@ export class AutoservicioCronService {
         celular: t.contactoCelular,
         customData: { content_name: 'Control de Combustible', cargas },
       });
+      await this.autoservicio.medir(t.clerkOrgId, 'prueba_activada', {
+        cargas,
+        dias_desde_alta: Math.floor((Date.now() - t.createdAt.getTime()) / 86_400_000),
+      });
     }
   }
 
@@ -157,8 +161,10 @@ export class AutoservicioCronService {
       if (count === 0) continue;
       this.logger.log(`Prueba de ${t.clerkOrgId} extendida hasta ${nuevoFin.toISOString()}`);
       const paso = await this.autoservicio.pasoPendiente(t.clerkOrgId);
+      await this.autoservicio.medir(t.clerkOrgId, 'prueba_extendida', { paso_pendiente: paso });
       if (await this.mandarAlUsuario(t.contactoEmail, mailExtension(t.contactoNombre, paso))) {
         await this.marcarMail(t.clerkOrgId, 'extension');
+        await this.autoservicio.medir(t.clerkOrgId, 'mail_prueba_enviado', { clave: 'extension', paso_pendiente: paso });
       }
     }
   }
@@ -182,6 +188,9 @@ export class AutoservicioCronService {
             : mailDia10(t.contactoNombre, paso, Math.max(1, diasRestantes(t.trialEndsAt, ahora)));
       if (await this.mandarAlUsuario(t.contactoEmail, mail)) {
         await this.marcarMail(t.clerkOrgId, clave);
+        if (t.contactoEmail) {
+          await this.autoservicio.medir(t.clerkOrgId, 'mail_prueba_enviado', { clave, paso_pendiente: paso });
+        }
       }
     }
   }

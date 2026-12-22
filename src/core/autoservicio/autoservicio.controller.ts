@@ -53,6 +53,6 @@ export class AutoservicioController {
   @HttpCode(HttpStatus.OK)
   @UseGuards(TenantGuard)
   quiereSuscribirse(@CurrentAuth() auth: AuthPayload) {
-    return this.service.quiereSuscribirse(tenantDe(auth));
+    return this.service.quiereSuscribirse(tenantDe(auth), auth.userId);
   }
 }

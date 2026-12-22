@@ -15,6 +15,7 @@ import { ResendEmailService } from '../../shared/email/resend-email.service';
 import { fechaCalendarioAr } from '../../shared/util/fecha-ar.util';
 import type { AuthPayload } from '../auth/clerk-auth.guard';
 import { MetaCapiService } from './meta-capi.service';
+import { PosthogService, type EventoPosthog } from './posthog.service';
 import { CrearPruebaDto } from './dto/crear-prueba.dto';
 import {
   CARGAS_PARA_ACTIVAR,
@@ -56,6 +57,7 @@ export class AutoservicioService {
     private readonly bootstrap: TenantBootstrapService,
     private readonly email: ResendEmailService,
     private readonly meta: MetaCapiService,
+    private readonly posthog: PosthogService,
   ) {}
 
   destinoInterno(): string[] {
@@ -63,6 +65,21 @@ export class AutoservicioService {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+  }
+
+  /**
+   * Evento del embudo a PostHog para una empresa de la prueba. Sin `userId` (cron) usa el
+   * usuario que creó la organización en Clerk, que es el que se registró desde la landing.
+   */
+  async medir(orgId: string, evento: EventoPosthog, propiedades?: Record<string, unknown>, userId?: string) {
+    let distinctId = userId;
+    if (!distinctId) {
+      distinctId = await clerk.organizations
+        .getOrganization({ organizationId: orgId })
+        .then((o) => o.createdBy ?? undefined)
+        .catch(() => undefined);
+    }
+    await this.posthog.capturar({ evento, distinctId: distinctId || `empresa:${orgId}`, orgId, propiedades });
   }
 
   async enviarInterno(mail: MailArmado): Promise<boolean> {
@@ -174,6 +191,14 @@ export class AutoservicioService {
       url: dto.url,
       customData: { currency: 'ARS', value: 0, predicted_ltv: 0, content_name: 'Control de Combustible' },
     });
+
+    void this.posthog.datosEmpresa(orgId, {
+      name: dto.empresa,
+      fecha_alta: ahora.toISOString(),
+      prueba_hasta: trialEndsAt.toISOString(),
+      ...(utm ?? {}),
+    });
+    void this.medir(orgId, 'prueba_creada', { ...(utm ?? {}), prueba_hasta: trialEndsAt.toISOString() }, userId);
 
     return { orgId, trialEndsAt, eventId };
   }
@@ -291,7 +316,7 @@ export class AutoservicioService {
     };
   }
 
-  async quiereSuscribirse(tenantId: string) {
+  async quiereSuscribirse(tenantId: string, userId?: string) {
     const t = await this.prisma.tenant.findUnique({ where: { clerkOrgId: tenantId } });
     if (!t) throw new NotFoundException('Empresa no encontrada');
     if (t.origenAlta !== 'autoservicio') {
@@ -307,6 +332,7 @@ export class AutoservicioService {
         estado: estaEnSoloLectura(t) ? 'Prueba vencida' : 'En prueba',
       }),
     );
+    void this.medir(tenantId, 'quiere_suscribirse', { prueba_vencida: estaEnSoloLectura(t) }, userId);
     return { enviado: ok };
   }
 

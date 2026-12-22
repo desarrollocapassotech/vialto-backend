@@ -6,6 +6,7 @@ import {
   IsInt,
   IsNumber,
   IsOptional,
+  ArrayMaxSize,
   ArrayMinSize,
   Min,
   Max,
@@ -156,4 +157,15 @@ export class CreateLiquidacionDto {
    * Líquido Producto (empresa sin ARCA o manual): es la fecha de la liquidación en Cuenta corriente.
    */
   @IsOptional() @IsDateString() proveedorCbteFecha?: string;
+
+  /**
+   * Observaciones de la liquidación: renglones sin importe que van en el PDF.
+   * Se guardan sin espacios de más y sin renglones vacíos. No se envían a ARCA.
+   */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(300, { each: true })
+  observaciones?: string[];
 }

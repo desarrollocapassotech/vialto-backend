@@ -134,3 +134,47 @@ export const LIQUIDACION_ESTADOS_PENDIENTES: readonly ViajeLiquidacionEstado[] =
   'error_afip',
   'anulado',
 ];
+
+export type ViajeBloqueoGastosEstado = {
+  etapa?: string | null;
+  facturacionEstado: string;
+  liquidacionEstado?: string | null;
+  clientesViaje?: Array<{ facturacionEstado?: string | null }> | null;
+};
+
+/**
+ * Indica si los gastos adicionales (`otrosGastos`) del viaje están bloqueados:
+ * se bloquean si tiene factura vigente (en el cliente principal o en algún cliente
+ * adicional), si tiene liquidación vigente o si el viaje está cancelado.
+ */
+export function viajeBloqueaOtrosGastos(viaje: ViajeBloqueoGastosEstado): {
+  bloqueado: boolean;
+  motivo: 'cancelado' | 'facturado' | 'liquidado' | 'facturado y liquidado' | null;
+} {
+  const facturado =
+    !(FACTURACION_ESTADOS_DISPONIBLES as readonly string[]).includes(
+      viaje.facturacionEstado,
+    ) ||
+    (viaje.clientesViaje ?? []).some(
+      (c) =>
+        c.facturacionEstado != null &&
+        !(FACTURACION_ESTADOS_DISPONIBLES as readonly string[]).includes(
+          c.facturacionEstado,
+        ),
+    );
+  const liquidado =
+    viaje.liquidacionEstado != null &&
+    !(LIQUIDACION_ESTADOS_DISPONIBLES as readonly string[]).includes(
+      viaje.liquidacionEstado,
+    );
+
+  if (facturado && liquidado) {
+    return { bloqueado: true, motivo: 'facturado y liquidado' };
+  }
+  if (facturado) return { bloqueado: true, motivo: 'facturado' };
+  if (liquidado) return { bloqueado: true, motivo: 'liquidado' };
+  if (viaje.etapa === 'cancelado') {
+    return { bloqueado: true, motivo: 'cancelado' };
+  }
+  return { bloqueado: false, motivo: null };
+}

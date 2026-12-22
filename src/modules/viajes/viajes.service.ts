@@ -65,6 +65,7 @@ import {
   FACTURACION_ESTADOS_PENDIENTES,
   LIQUIDACION_ESTADOS_DISPONIBLES,
   LIQUIDACION_ESTADOS_PENDIENTES,
+  viajeBloqueaOtrosGastos,
   type ViajeEtapa,
 } from "./viaje-estados";
 import { syncLiquidacionEstadoViaje } from "./viaje-estado-financiero";
@@ -1889,7 +1890,6 @@ export class ViajesService {
     "precioUnitarioTransportista",
     "gananciaBrutaManual",
     "monedaGananciaBrutaManual",
-    "otrosGastos",
     "pagosTransportista",
   ] as const;
 
@@ -1968,6 +1968,25 @@ export class ViajesService {
 
         throw new ConflictException(
           `No se puede editar ${detalle} porque el viaje ya fue ${motivo}. ` +
+            "Los datos operativos (fechas, km, litros, observaciones) sí se pueden seguir editando.",
+        );
+      }
+    }
+
+    if (dto.otrosGastos !== undefined) {
+      const bloqueoGastos = viajeBloqueaOtrosGastos({
+        etapa: dto.etapa !== undefined ? dto.etapa : current.etapa,
+        facturacionEstado,
+        liquidacionEstado,
+        clientesViaje: (current as { clientesViaje?: Array<{ facturacionEstado?: string | null }> }).clientesViaje,
+      });
+      if (bloqueoGastos.bloqueado) {
+        const razon =
+          bloqueoGastos.motivo === "cancelado"
+            ? "está cancelado"
+            : `ya fue ${bloqueoGastos.motivo}`;
+        throw new ConflictException(
+          `No se pueden editar los gastos adicionales porque el viaje ${razon}. ` +
             "Los datos operativos (fechas, km, litros, observaciones) sí se pueden seguir editando.",
         );
       }
@@ -2638,12 +2657,15 @@ export class ViajesService {
   ) {
     const viaje = await this.findOne(id, tenantId);
 
-    const facturacionBloqueaGasto = !(
-      FACTURACION_ESTADOS_DISPONIBLES as readonly string[]
-    ).includes((viaje as any).facturacionEstado);
-    if (viaje.etapa === "cancelado" || facturacionBloqueaGasto) {
+    const { bloqueado } = viajeBloqueaOtrosGastos({
+      etapa: viaje.etapa,
+      facturacionEstado: (viaje as any).facturacionEstado,
+      liquidacionEstado: (viaje as any).liquidacionEstado ?? null,
+      clientesViaje: (viaje as any).clientesViaje,
+    });
+    if (bloqueado) {
       throw new BadRequestException(
-        "No se pueden agregar gastos a un viaje facturado o cancelado.",
+        "No se pueden agregar gastos a un viaje facturado, liquidado o cancelado.",
       );
     }
 

@@ -216,6 +216,7 @@ export class LiquidacionContratoPdfService {
       periodoHasta: Date;
       cantViajes: number;
       proveedorContrato?: string | null;
+      observaciones?: string[];
       transportista: {
         nombre: string;
         idFiscal: string | null;
@@ -255,6 +256,7 @@ export class LiquidacionContratoPdfService {
       periodoHasta: Date;
       cantViajes: number;
       proveedorContrato?: string | null;
+      observaciones?: string[];
       transportista: {
         nombre: string;
         idFiscal: string | null;
@@ -330,38 +332,57 @@ export class LiquidacionContratoPdfService {
     ]);
 
     if (totales.cantViajes === 1 && totales.grupos[0]?.viajes[0]) {
-      this.drawViajeUnico(doc, y, totales.grupos[0].viajes[0], totales, unidad, idConfig);
-      return;
+      y = this.drawViajeUnico(doc, y, totales.grupos[0].viajes[0], totales, unidad, idConfig);
+    } else if (totales.grupos.length === 1 && totales.grupos[0]?.viajes?.length) {
+      y = this.drawViajesMismoPrecio(doc, y, totales, unidad, idConfig);
+    } else {
+      if (totales.grupos.length > 1) {
+        y = this.drawViajesPorPrecio(doc, y, totales, unidad, idConfig);
+      }
+      y = this.ensure(doc, y, 90);
+      y = this.section(doc, y, 'Total consolidado');
+      const consolidadoRows: [string, string, boolean?][] = [
+        ['Subtotal', fmtMoney(totales.subtotal, totales.moneda)],
+      ];
+      if (totales.comision > 0) {
+        consolidadoRows.push([
+          totales.comisionPct > 0 ? `Comisión (${this.pctLabel(totales.comisionPct)})` : 'Comisión',
+          `- ${fmtMoney(totales.comision, totales.moneda)}`,
+        ]);
+      }
+      for (const c of totales.conceptos) {
+        const valorStr = c.signo === 'contra' ? `- ${fmtMoney(c.monto, totales.moneda)}` : `+ ${fmtMoney(c.monto, totales.moneda)}`;
+        consolidadoRows.push([c.label, valorStr]);
+      }
+      if (totales.comision > 0 || totales.conceptos.length > 0) {
+        consolidadoRows.push(['Neto gravado', fmtMoney(totales.netoGravado, totales.moneda)]);
+      }
+      consolidadoRows.push([`IVA ${this.pctLabel(totales.ivaPct)}`, fmtMoney(totales.iva, totales.moneda)]);
+      consolidadoRows.push(['Adelanto', fmtMoney(totales.adelanto ?? 0, totales.moneda)]);
+      consolidadoRows.push(['Total a pagar', fmtMoney(totales.totalAPagar, totales.moneda), true]);
+      y = this.moneyRows(doc, y, consolidadoRows);
     }
-    if (totales.grupos.length === 1 && totales.grupos[0]?.viajes?.length) {
-      this.drawViajesMismoPrecio(doc, y, totales, unidad, idConfig);
-      return;
+    this.drawObservaciones(doc, y, liq.observaciones);
+  }
+
+  private drawObservaciones(
+    doc: PDFKit.PDFDocument,
+    y: number,
+    raw?: string[],
+  ): number {
+    const observaciones = (raw ?? [])
+      .map((o) => (typeof o === 'string' ? o.trim() : ''))
+      .filter(Boolean);
+    if (observaciones.length === 0) return y;
+    y = this.section(doc, y, 'Observaciones');
+    for (const obs of observaciones) {
+      doc.font('Helvetica').fontSize(8.5);
+      const h = doc.heightOfString(obs, { width: CW });
+      y = this.ensure(doc, y, h + 6);
+      doc.fillColor(CHARCOAL).text(obs, M, y, { width: CW });
+      y += h + 4;
     }
-    if (totales.grupos.length > 1) {
-      y = this.drawViajesPorPrecio(doc, y, totales, unidad, idConfig);
-    }
-    y = this.ensure(doc, y, 90);
-    y = this.section(doc, y, 'Total consolidado');
-    const consolidadoRows: [string, string, boolean?][] = [
-      ['Subtotal', fmtMoney(totales.subtotal, totales.moneda)],
-    ];
-    if (totales.comision > 0) {
-      consolidadoRows.push([
-        totales.comisionPct > 0 ? `Comisión (${this.pctLabel(totales.comisionPct)})` : 'Comisión',
-        `- ${fmtMoney(totales.comision, totales.moneda)}`,
-      ]);
-    }
-    for (const c of totales.conceptos) {
-      const valorStr = c.signo === 'contra' ? `- ${fmtMoney(c.monto, totales.moneda)}` : `+ ${fmtMoney(c.monto, totales.moneda)}`;
-      consolidadoRows.push([c.label, valorStr]);
-    }
-    if (totales.comision > 0 || totales.conceptos.length > 0) {
-      consolidadoRows.push(['Neto gravado', fmtMoney(totales.netoGravado, totales.moneda)]);
-    }
-    consolidadoRows.push([`IVA ${this.pctLabel(totales.ivaPct)}`, fmtMoney(totales.iva, totales.moneda)]);
-    consolidadoRows.push(['Adelanto', fmtMoney(totales.adelanto ?? 0, totales.moneda)]);
-    consolidadoRows.push(['Total a pagar', fmtMoney(totales.totalAPagar, totales.moneda), true]);
-    this.moneyRows(doc, y, consolidadoRows);
+    return y + 4;
   }
 
   private drawViajeUnico(

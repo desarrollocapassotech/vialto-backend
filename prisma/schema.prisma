@@ -1797,6 +1797,12 @@ model Liquidacion {
   proveedorCbteNro   Int?
   proveedorCbteFecha DateTime?
 
+  /**
+   * Observaciones de la liquidación: renglones de texto sin importe, impresos en el PDF
+   * (CVLP debajo de los ítems y PDF comercial). No se informan a ARCA.
+   */
+  observaciones String[] @default([])
+
   createdAt DateTime @default(now())
   createdBy String
   updatedAt DateTime @updatedAt

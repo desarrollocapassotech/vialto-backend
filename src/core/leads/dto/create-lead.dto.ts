@@ -1,6 +1,5 @@
 import {
   ArrayMaxSize,
-  ArrayMinSize,
   IsArray,
   IsIn,
   IsOptional,
@@ -28,14 +27,27 @@ export type LeadNecesidad = keyof typeof LEAD_NECESIDADES;
 
 export const LEAD_CONTACTO = { whatsapp: 'Mensaje de WhatsApp', llamada: 'Llamada' } as const;
 
+/**
+ * Suscripción paga de /combustible (dic 2026): el contacto se manda antes de ir a Mercado Pago
+ * (`pendiente`) y otra vez al volver del pago (`pagado`). Sin el campo es un lead común de la home.
+ */
+export const LEAD_ESTADO_PAGO = ['pendiente', 'pagado'] as const;
+export type LeadEstadoPago = (typeof LEAD_ESTADO_PAGO)[number];
+
 const recortar = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
+/**
+ * Dic 2026: el formulario de la home se simplificó a nombre + celular (mucha gente llegaba y no
+ * lo mandaba). Empresa, forma de contacto, días y horarios y necesidades pasaron a opcionales;
+ * el mail muestra solo lo que llega.
+ */
 export class CreateLeadDto {
+  @IsOptional()
   @Transform(recortar)
   @IsString()
   @MinLength(2, { message: 'Completá el nombre de la empresa.' })
   @MaxLength(150)
-  empresa!: string;
+  empresa?: string;
 
   @Transform(recortar)
   @IsString()
@@ -48,20 +60,21 @@ export class CreateLeadDto {
   @Matches(/^[+\d][\d\s()-]{5,30}$/, { message: 'Revisá el número de teléfono.' })
   telefono!: string;
 
+  @IsOptional()
   @IsIn(Object.keys(LEAD_CONTACTO), { message: 'Elegí cómo preferís que te contactemos.' })
-  contactoPreferido!: keyof typeof LEAD_CONTACTO;
+  contactoPreferido?: keyof typeof LEAD_CONTACTO;
 
+  @IsOptional()
   @Transform(recortar)
   @IsString()
-  @MinLength(2, { message: 'Contanos en qué días y horarios te podemos contactar.' })
   @MaxLength(500)
-  disponibilidad!: string;
+  disponibilidad?: string;
 
+  @IsOptional()
   @IsArray()
-  @ArrayMinSize(1, { message: 'Elegí al menos una opción de lo que necesitás resolver.' })
   @ArrayMaxSize(Object.keys(LEAD_NECESIDADES).length)
   @IsIn(Object.keys(LEAD_NECESIDADES), { each: true, message: 'Opción no válida.' })
-  necesidades!: LeadNecesidad[];
+  necesidades?: LeadNecesidad[];
 
   @IsOptional()
   @Transform(recortar)
@@ -80,6 +93,16 @@ export class CreateLeadDto {
   @IsString()
   @MaxLength(300)
   origen?: string;
+
+  @IsOptional()
+  @IsIn(LEAD_ESTADO_PAGO)
+  estadoPago?: LeadEstadoPago;
+
+  /** `preapproval_id` que devuelve Mercado Pago al volver del pago. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  suscripcionId?: string;
 
   /** Trampa para bots: campo oculto en la landing. Si viene con algo, se descarta en silencio. */
   @IsOptional()

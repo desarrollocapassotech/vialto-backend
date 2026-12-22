@@ -1977,7 +1977,6 @@ export class ViajesService {
       const bloqueoGastos = viajeBloqueaOtrosGastos({
         etapa: dto.etapa !== undefined ? dto.etapa : current.etapa,
         facturacionEstado,
-        liquidacionEstado,
         clientesViaje: (current as { clientesViaje?: Array<{ facturacionEstado?: string | null }> }).clientesViaje,
       });
       if (bloqueoGastos.bloqueado) {
@@ -2660,12 +2659,11 @@ export class ViajesService {
     const { bloqueado } = viajeBloqueaOtrosGastos({
       etapa: viaje.etapa,
       facturacionEstado: (viaje as any).facturacionEstado,
-      liquidacionEstado: (viaje as any).liquidacionEstado ?? null,
       clientesViaje: (viaje as any).clientesViaje,
     });
     if (bloqueado) {
       throw new BadRequestException(
-        "No se pueden agregar gastos a un viaje facturado, liquidado o cancelado.",
+        "No se pueden agregar gastos a un viaje facturado o cancelado.",
       );
     }
 

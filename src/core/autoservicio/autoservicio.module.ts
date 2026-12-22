@@ -5,6 +5,7 @@ import { AutoservicioController } from './autoservicio.controller';
 import { AutoservicioService } from './autoservicio.service';
 import { AutoservicioCronService } from './autoservicio-cron.service';
 import { MetaCapiService } from './meta-capi.service';
+import { PosthogService } from './posthog.service';
 import { SoloLecturaInterceptor } from './solo-lectura.interceptor';
 
 @Module({
@@ -14,6 +15,7 @@ import { SoloLecturaInterceptor } from './solo-lectura.interceptor';
     AutoservicioService,
     AutoservicioCronService,
     MetaCapiService,
+    PosthogService,
     { provide: APP_INTERCEPTOR, useClass: SoloLecturaInterceptor },
   ],
   exports: [AutoservicioService],

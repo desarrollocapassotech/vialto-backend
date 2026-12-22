@@ -14,6 +14,7 @@ import { attachAnuladoPorNombres } from '../../shared/util/anulado-por-nombre.ut
 import { resolverComprobanteManual } from '../../shared/util/comprobante-manual.util';
 import { esNumeroInterno, siguienteNumeroInterno } from '../../shared/util/numero-interno.util';
 import { fechaCalendarioAr } from '../../shared/util/fecha-ar.util';
+import { normalizarObservacionesFactura } from '../../shared/util/factura-observaciones.util';
 import { tramosIvaParaLiquidacion } from '../../shared/util/viaje-tramos-transportista.util';
 import {
   comprobanteDeLog,
@@ -520,6 +521,7 @@ export class LiquidacionesService {
             sinLiquidoProducto && fechaCbte
               ? fechaCalendarioAr(fechaCbte)
               : null,
+          observaciones: normalizarObservacionesFactura(dto.observaciones),
           createdBy: userId,
           updatedAt: new Date(),
           viajes: {
@@ -592,12 +594,13 @@ export class LiquidacionesService {
       dto.comisionPct !== undefined ||
       dto.ivaPct !== undefined ||
       dto.conceptosLineas !== undefined ||
-      dto.viajeIds !== undefined;
+      dto.viajeIds !== undefined ||
+      dto.observaciones !== undefined;
 
     const estadosEditables = new Set(['borrador', 'error', 'pendiente_cae']);
     if (wantsDatos && !estadosEditables.has(liq.estado)) {
       throw new BadRequestException(
-        'Solo se pueden modificar período/comisión/IVA/conceptos en liquidaciones en borrador, error o pendiente de CAE.',
+        'Solo se pueden modificar período/comisión/IVA/conceptos/observaciones en liquidaciones en borrador, error o pendiente de CAE.',
       );
     }
 
@@ -636,6 +639,9 @@ export class LiquidacionesService {
     }
     if (dto.numeroComprobanteProveedor !== undefined) {
       data.numeroComprobanteProveedor = dto.numeroComprobanteProveedor?.trim() || null;
+    }
+    if (dto.observaciones !== undefined) {
+      data.observaciones = normalizarObservacionesFactura(dto.observaciones);
     }
 
     // ── Reemplazo del conjunto de viajes (solo borrador) ────────────────────

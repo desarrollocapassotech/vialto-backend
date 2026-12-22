@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   ArrayMinSize,
   IsArray,
   IsDateString,
@@ -87,4 +88,12 @@ export class UpdateLiquidacionDto {
   @IsOptional() @IsInt() @Type(() => Number) proveedorCbteNro?: number;
   /** Fecha del comprobante del proveedor: manuales y empresas sin ARCA (no se puede borrar). */
   @IsOptional() @IsDateString() proveedorCbteFecha?: string;
+
+  /** Ver `CreateLiquidacionDto.observaciones`. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @MaxLength(300, { each: true })
+  observaciones?: string[];
 }

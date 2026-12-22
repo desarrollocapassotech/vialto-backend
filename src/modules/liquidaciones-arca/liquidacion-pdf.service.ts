@@ -1010,6 +1010,31 @@ export class LiquidacionPdfService {
       }
     }
 
+    // Observaciones de la liquidación: un renglón por observación debajo de fletes y
+    // conceptos, igual que en facturas (`OBS.: <TEXTO>`). No van en la NC/ND de anulación.
+    const observaciones: string[] =
+      opts.kind === "cvlp" && Array.isArray(liq.observaciones)
+        ? liq.observaciones.filter((o: unknown) => typeof o === "string" && o.trim())
+        : [];
+    for (const obs of observaciones) {
+      const texto = `OBS.: ${obs.trim()}`.toUpperCase();
+      const anchoTexto = CW - 8;
+      doc.fontSize(FILA_FONT).font("Helvetica");
+      const rowH = doc.heightOfString(texto, { width: anchoTexto }) + 9;
+      if (y + rowH > footerY - 5) {
+        doc.addPage();
+        if (showTestWatermark) drawHomologacionWatermark(doc);
+        y = M;
+        drawHeader();
+      }
+      doc
+        .fontSize(FILA_FONT)
+        .font("Helvetica")
+        .fillColor("#000")
+        .text(texto, M + 4, y, { width: anchoTexto, align: "left" });
+      y += rowH;
+    }
+
     // Comprobantes asociados (comprobante de anulación → CVLP original)
     if (opts.asociados?.length) {
       y += 8;

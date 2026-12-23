@@ -41,10 +41,10 @@ export function esHorarioDeMails(d = new Date()): boolean {
 }
 
 /** Se extiende un poco antes del vencimiento para que nunca quede bloqueada entre corridas. */
-const MARGEN_EXTENSION_MS = 60 * 60 * 1000;
+const MARGEN_EXTENSION_MS = 2 * 60 * 60 * 1000;
 
 /**
- * Seguimiento automático de las pruebas gratis de autoservicio (cada 10 minutos):
+ * Seguimiento automático de las pruebas gratis de autoservicio (cada hora; más seguido no deja que Neon se suspenda):
  * 1. Activated: al llegar a 5 cargas reales, aviso interno + evento a Meta.
  * 2. Extensión: si vence sin activarse, +7 días una sola vez y mail corto al usuario.
  * 3. Mails al usuario de los días 1, 3 y 10 (en horario hábil).
@@ -63,7 +63,7 @@ export class AutoservicioCronService {
     private readonly meta: MetaCapiService,
   ) {}
 
-  @Cron('*/10 * * * *', { timeZone: 'America/Argentina/Buenos_Aires' })
+  @Cron('0 * * * *', { timeZone: 'America/Argentina/Buenos_Aires' })
   async correr(ahora = new Date()) {
     if (this.corriendo) return;
     this.corriendo = true;

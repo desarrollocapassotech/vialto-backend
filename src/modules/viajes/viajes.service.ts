@@ -107,6 +107,10 @@ import {
   normalizarTramosTransportista,
   validarTramosTransportista,
 } from "../../shared/util/viaje-tramos-transportista.util";
+import {
+  PROVEEDOR_TIPOS_FLETE,
+  assertIntermediarioHabilitadoParaTenant,
+} from "../../shared/util/proveedor-tipo";
 
 /** Documentos por viaje: máximo 3 y 10 MB entre todos. */
 const MAX_ADJUNTOS_VIAJE = 3;
@@ -816,7 +820,11 @@ export class ViajesService {
       this.prisma.cliente.findFirst({ where: { id: dto.clienteId, tenantId } }),
       dto.transportistaId
         ? this.prisma.transportista.findFirst({
-            where: { id: dto.transportistaId, tenantId, tipo: 'transportista' },
+            where: {
+              id: dto.transportistaId,
+              tenantId,
+              tipo: { in: [...PROVEEDOR_TIPOS_FLETE] },
+            },
           })
         : null,
       dto.choferId
@@ -833,7 +841,10 @@ export class ViajesService {
 
     if (!c) throw new BadRequestException("Cliente inválido para este tenant");
     if (dto.transportistaId && !t)
-      throw new BadRequestException("Transportista inválido");
+      throw new BadRequestException("Transportista o intermediario inválido");
+    if (t?.tipo === "intermediario") {
+      await assertIntermediarioHabilitadoParaTenant(this.prisma, tenantId);
+    }
     if (dto.choferId && !ch) throw new BadRequestException("Chofer inválido");
     if (dto.transportistaEfectivoId && !te)
       throw new BadRequestException("Transportista efectivo inválido");
@@ -860,8 +871,8 @@ export class ViajesService {
       await this.ivaTransportistaHabilitado(tenantId);
     const include = {
       cliente: { select: { id: true, nombre: true } },
-      transportista: { select: { id: true, nombre: true } },
-      transportistaEfectivo: { select: { id: true, nombre: true } },
+      transportista: { select: { id: true, nombre: true, tipo: true } },
+      transportistaEfectivo: { select: { id: true, nombre: true, tipo: true } },
       destinosViaje: viajeDestinosViajeInclude,
       ...VIAJE_INCLUDE_FULL,
     } as any;
@@ -1291,7 +1302,7 @@ export class ViajesService {
           escaneado: true,
           transportistaId: true,
           cliente: { select: { nombre: true } },
-          transportista: { select: { nombre: true } },
+          transportista: { select: { nombre: true, tipo: true } },
           chofer: { select: { nombre: true } },
           destinosViaje: {
             orderBy: { orden: "asc" },

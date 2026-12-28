@@ -300,7 +300,7 @@ model Transportista {
   email                   String?
   telefono                String?
   /**
-   * Tipo de proveedor: transportista | taller | otro (ver `shared/util/proveedor-tipo.ts`). La tabla guarda todos los proveedores de la empresa; solo los "transportista" se usan en Viajes/Liquidaciones/Choferes/Vehículos y solo los "taller" en las órdenes de trabajo.
+   * Tipo de proveedor: transportista | intermediario | taller | otro (ver `shared/util/proveedor-tipo.ts`). La tabla guarda todos los proveedores de la empresa; "transportista" e "intermediario" se usan en Viajes y Liquidaciones (sin ARCA), solo "transportista" en Choferes y Vehículos, y solo "taller" en órdenes de trabajo.
    */
   tipo                    String    @default("transportista")
   /**

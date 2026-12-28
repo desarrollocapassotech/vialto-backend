@@ -3,6 +3,10 @@ import { PrismaService } from "../../../shared/prisma/prisma.service";
 import { StockService } from "../../stock/stock.service";
 import { validarIdFiscal } from "../../../shared/util/validar-id-fiscal";
 import { cuitDigitoVerificadorValido } from "../../../shared/util/cuit";
+import {
+  PROVEEDOR_TIPOS_FLETE,
+  tenantTieneLiquidoProductoArca,
+} from "../../../shared/util/proveedor-tipo";
 import type {
   ColumnConfig,
   ParsedRow,
@@ -55,6 +59,7 @@ export class ValidatorService {
       columns,
       tenantId,
       readOnly,
+      modulo,
     );
 
     const valid: ValidatedRow[] = [];
@@ -71,7 +76,7 @@ export class ValidatorService {
 
       for (const col of columns) {
         const raw = row[col.field];
-        const result = this.coerce(raw, col, caches, row._rowNum, ambiguous);
+        const result = this.coerce(raw, col, caches, row._rowNum, ambiguous, modulo);
 
         if (result.error) {
           rowErrors.push(result.error);
@@ -340,6 +345,12 @@ export class ValidatorService {
     return null;
   }
 
+  private cacheModelForColumn(model: string, col: ColumnConfig, modulo: string): string {
+    return modulo === "viajes" && model === "transportistas" && col.field === "transportistaEfectivoId"
+      ? "transportistas_efectivos"
+      : model;
+  }
+
   private resolveLookupModel(col: ColumnConfig): string {
     if (col.lookupModel) return col.lookupModel;
     const fieldLower = col.field.toLowerCase();
@@ -356,9 +367,10 @@ export class ValidatorService {
     caches: LookupCaches,
     rowNum: number,
     ambiguous: Record<string, string[]> = {},
+    modulo = "",
   ): { value?: ValidatedRow[string]; error?: RowError; warning?: boolean } {
     if (col.valorFijo != null) {
-      return this.coerce(col.valorFijo, { ...col, valorFijo: undefined }, caches, rowNum, ambiguous);
+      return this.coerce(col.valorFijo, { ...col, valorFijo: undefined }, caches, rowNum, ambiguous, modulo);
     }
     const isEmpty = raw == null || String(raw).trim() === "";
 
@@ -375,7 +387,7 @@ export class ValidatorService {
       if (col.defaultValue != null) {
         // Recursamos con el default como si fuera el valor crudo de la celda,
         // así pasa por la misma coerción/validación de tipo que un valor real.
-        return this.coerce(col.defaultValue, { ...col, defaultValue: undefined }, caches, rowNum, ambiguous);
+        return this.coerce(col.defaultValue, { ...col, defaultValue: undefined }, caches, rowNum, ambiguous, modulo);
       }
       if (col.warnIfEmpty) {
         return { value: null, warning: true };
@@ -475,6 +487,7 @@ export class ValidatorService {
 
       case "lookup": {
         const model = this.resolveLookupModel(col);
+        const cacheModel = this.cacheModelForColumn(model, col, modulo);
 
         // ──────────────────────────────────────────────────────────
         // EXCEPCIÓN PARA CIUDADES: Dejamos pasar el texto crudo
@@ -498,7 +511,7 @@ export class ValidatorService {
           const ids: string[] = [];
           const noEncontrados: { valor: string; posicion: number }[] = [];
           partes.forEach((parte, posicion) => {
-            const id = this.lookupOne(parte, model, fields, caches);
+            const id = this.lookupOne(parte, cacheModel, fields, caches);
             if (id) ids.push(id);
             else noEncontrados.push({ valor: parte, posicion });
           });
@@ -517,7 +530,7 @@ export class ValidatorService {
           return { value: ids };
         }
 
-        const id = this.lookupOne(str, model, fields, caches);
+        const id = this.lookupOne(str, cacheModel, fields, caches);
         if (id) {
           if (id.startsWith("__pending__") && model === "transportistas") {
             const justDigits = str.replace(/[^\d]/g, "");
@@ -536,7 +549,7 @@ export class ValidatorService {
           return { value: id };
         }
 
-        const coincidencias = ambiguous[`${model}:${this.claveLookup(str)}`];
+        const coincidencias = ambiguous[`${cacheModel}:${this.claveLookup(str)}`];
         if (coincidencias && coincidencias.length > 1) {
           return {
             error: {
@@ -638,6 +651,7 @@ export class ValidatorService {
     columns: ColumnConfig[],
     tenantId: string,
     readOnly = false,
+    modulo = "",
   ): Promise<{
     caches: LookupCaches;
     ambiguous: Record<string, string[]>;
@@ -669,28 +683,39 @@ export class ValidatorService {
       }
       const fields = [...fieldsSet];
 
-      const records = await this.queryLookup(model, fields, tenantId);
+      const records = await this.queryLookup(model, fields, tenantId, modulo);
 
-      for (const field of fields) {
-        const map: Record<string, string> = {};
-        for (const r of records) {
-          const v = (r as Record<string, unknown>)[field];
-          if (v == null) continue;
-          const key = this.claveLookup(v);
-          if (!key) continue;
-          map[key] = (r as { id: string }).id;
+      const recordsPorCacheModel = (cacheModel: string) =>
+        cacheModel === "transportistas_efectivos"
+          ? records.filter((r) => (r.tipo ?? "transportista") === "transportista")
+          : records;
 
-          const digits = key.replace(/[^\d]/g, "");
-          if (digits && digits !== key) {
-            map[digits] = (r as { id: string }).id;
+      const cacheModels = new Set(cols.map((c) => this.cacheModelForColumn(model, c, modulo)));
+      for (const cacheModel of cacheModels) {
+        const subset = recordsPorCacheModel(cacheModel);
+        for (const field of fields) {
+          const map: Record<string, string> = {};
+          for (const r of subset) {
+            const v = (r as Record<string, unknown>)[field];
+            if (v == null) continue;
+            const key = this.claveLookup(v);
+            if (!key) continue;
+            map[key] = (r as { id: string }).id;
+
+            const digits = key.replace(/[^\d]/g, "");
+            if (digits && digits !== key) {
+              map[digits] = (r as { id: string }).id;
+            }
           }
+          caches[`${cacheModel}:${field}`] = map;
         }
-        caches[`${model}:${field}`] = map;
       }
 
       // Resolver nombres abreviados (y crear entidades faltantes si alguna
       // columna de este modelo lo permite).
       for (const col of cols) {
+        const cacheModel = this.cacheModelForColumn(model, col, modulo);
+        const recordsForCol = recordsPorCacheModel(cacheModel);
         const colFields = this.lookupFieldsOf(col);
         const primaryField = colFields[0];
 
@@ -708,7 +733,7 @@ export class ValidatorService {
 
         for (const [lower, original] of valuesMap) {
           const yaExiste = colFields.some((f) => {
-            const cache = caches[`${model}:${f}`];
+            const cache = caches[`${cacheModel}:${f}`];
             if (!cache) return false;
             const digits = original.replace(/[^\d]/g, "");
             return !!(cache[lower] || (digits && cache[digits]));
@@ -733,14 +758,14 @@ export class ValidatorService {
             model === "transportistas" ||
             model === "choferes"
           ) {
-            const similares = this.buscarNombresSimilares(original, records);
+            const similares = this.buscarNombresSimilares(original, recordsForCol);
             if (similares.length === 1) {
-              (caches[`${model}:${primaryField}`] ??= {})[lower] = similares[0].id;
-              (caches[`${model}:nombre`] ??= {})[lower] = similares[0].id;
+              (caches[`${cacheModel}:${primaryField}`] ??= {})[lower] = similares[0].id;
+              (caches[`${cacheModel}:nombre`] ??= {})[lower] = similares[0].id;
               continue;
             }
             if (similares.length > 1) {
-              ambiguous[`${model}:${lower}`] = similares.map((s) => s.nombre);
+              ambiguous[`${cacheModel}:${lower}`] = similares.map((s) => s.nombre);
               continue;
             }
           }
@@ -749,12 +774,12 @@ export class ValidatorService {
 
           if (readOnly) {
             (created[model] ??= []).push(original);
-            (caches[`${model}:${primaryField}`] ??= {})[lower] =
+            (caches[`${cacheModel}:${primaryField}`] ??= {})[lower] =
               `__pending__${model}__${original}`;
           } else {
             const id = await this.createLookup(model, primaryField, original, tenantId);
             if (id) {
-              (caches[`${model}:${primaryField}`] ??= {})[lower] = id;
+              (caches[`${cacheModel}:${primaryField}`] ??= {})[lower] = id;
               (created[model] ??= []).push(original);
             }
           }
@@ -884,12 +909,16 @@ export class ValidatorService {
     model: string,
     fields: string[],
     tenantId: string,
+    modulo = "",
   ): Promise<Record<string, unknown>[]> {
     const select: Record<string, boolean> = { id: true };
     for (const f of fields) select[f] = true;
     // Para `nombreSimilarUnico`, aunque la columna busque solo por CUIT/DNI.
     if (model === "clientes" || model === "transportistas" || model === "choferes") {
       select.nombre = true;
+    }
+    if (model === "transportistas" && modulo === "viajes") {
+      select.tipo = true;
     }
 
     switch (model) {
@@ -899,12 +928,21 @@ export class ValidatorService {
         return this.prisma.chofer.findMany({ where: { tenantId }, select });
       case "vehiculos":
         return this.prisma.vehiculo.findMany({ where: { tenantId }, select });
-      case "transportistas":
-        // Solo los proveedores tipo transportista se pueden vincular a un viaje/chofer/vehículo.
+      case "transportistas": {
+        // Viajes sin ARCA acepta transportistas e intermediarios; empresas con ARCA o Choferes/Vehículos solo transportistas.
+        const permiteIntermediario =
+          modulo === "viajes" &&
+          !(await tenantTieneLiquidoProductoArca(this.prisma, tenantId));
         return this.prisma.transportista.findMany({
-          where: { tenantId, tipo: "transportista" },
+          where: {
+            tenantId,
+            ...(permiteIntermediario
+              ? { tipo: { in: [...PROVEEDOR_TIPOS_FLETE] } }
+              : { tipo: "transportista" }),
+          },
           select,
         });
+      }
       case "productos":
         // Solo activos: un producto inactivo no debe poder vincularse desde el
         // import, mismo criterio que el alta manual (assertProductosAsignables).

@@ -664,4 +664,85 @@ const templateBase: TemplateConfig = {
     assert.equal(transportistaCreado?.idFiscal, "30689911222");
     assert.equal(choferCreado?.cuit, "20305885119");
   });
+
+  await test("Validator en Viajes: acepta intermediarios y transportistas, rechaza inexistentes y no acepta intermediario como efectivo", async () => {
+    const columnsViajes: TemplateConfig["columns"] = [
+      { field: "clienteId", excelHeader: "Cliente", type: "lookup", lookupModel: "clientes", lookupFields: ["idFiscal", "nombre"], required: true },
+      { field: "transportistaId", excelHeader: "Transporte", type: "lookup", lookupModel: "transportistas", lookupFields: ["idFiscal", "nombre"], required: true },
+      { field: "transportistaEfectivoId", excelHeader: "Transporte subcontratado", type: "lookup", lookupModel: "transportistas", lookupFields: ["idFiscal", "nombre"] },
+      { field: "fechaCarga", excelHeader: "Fecha carga", type: "date", required: true },
+    ];
+    let capturedWhere: any = null;
+    const validatorInt = new ValidatorService(
+      {
+        tenant: {
+          findUnique: async () => ({
+            idSistemaHabilitado: true,
+            labelIdentificacionPersonalizadaViajes: "ID propio",
+          }),
+        },
+        cliente: {
+          findMany: async () => [{ id: "c-1", nombre: "Cliente SA", idFiscal: "30700000001" }],
+        },
+        transportista: {
+          findMany: async ({ where }: any) => {
+            capturedWhere = where;
+            return [
+              { id: "tr-1", nombre: "Fletes Sur SRL", idFiscal: "30711111111", tipo: "transportista" },
+              { id: "int-1", nombre: "LSF CARGAS", idFiscal: "30722222222", tipo: "intermediario" },
+            ];
+          },
+        },
+      } as any,
+      mockStock,
+    );
+
+    const rows = [
+      { _rowNum: 2, clienteId: "Cliente SA", transportistaId: "LSF CARGAS", transportistaEfectivoId: "Fletes Sur SRL", fechaCarga: new Date("2026-10-01T00:00:00Z") },
+      { _rowNum: 3, clienteId: "Cliente SA", transportistaId: "Proveedor Inexistente", fechaCarga: new Date("2026-10-02T00:00:00Z") },
+      { _rowNum: 4, clienteId: "Cliente SA", transportistaId: "Fletes Sur SRL", transportistaEfectivoId: "LSF CARGAS", fechaCarga: new Date("2026-10-03T00:00:00Z") },
+    ] as any[];
+
+    const res = await validatorInt.validate(rows, columnsViajes, "tenant-1", "viajes", true);
+
+    assert.deepEqual(capturedWhere?.tipo, { in: ["transportista", "intermediario"] });
+    assert.deepEqual(res.valid.map((r) => r._rowNum), [2]);
+    assert.equal(res.valid[0].transportistaId, "int-1");
+    assert.equal(res.valid[0].transportistaEfectivoId, "tr-1");
+
+    const errFila3 = res.errors.find((e) => e.fila === 3);
+    assert.ok(errFila3);
+    assert.equal(errFila3.lookupModel, "transportistas");
+
+    const errFila4 = res.errors.find((e) => e.fila === 4);
+    assert.ok(errFila4);
+    assert.equal(errFila4.campo, "Transporte subcontratado");
+
+    // Empresa con ARCA: no debe habilitar intermediarios ni en transportistaId.
+    let capturedWhereArca: any = null;
+    const validatorArca = new ValidatorService(
+      {
+        tenant: {
+          findUnique: async () => ({
+            idSistemaHabilitado: true,
+            labelIdentificacionPersonalizadaViajes: "ID propio",
+            modules: ["emision-liquido-producto-arca"],
+          }),
+        },
+        cliente: {
+          findMany: async () => [{ id: "c-1", nombre: "Cliente SA", idFiscal: "30700000001" }],
+        },
+        transportista: {
+          findMany: async ({ where }: any) => {
+            capturedWhereArca = where;
+            return [{ id: "tr-1", nombre: "Fletes Sur SRL", idFiscal: "30711111111", tipo: "transportista" }];
+          },
+        },
+      } as any,
+      mockStock,
+    );
+    const resArca = await validatorArca.validate(rows, columnsViajes, "tenant-arca", "viajes", true);
+    assert.equal(capturedWhereArca?.tipo, "transportista");
+    assert.equal(resArca.valid.length, 0);
+  });
 })();

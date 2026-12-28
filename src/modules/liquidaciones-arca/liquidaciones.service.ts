@@ -94,6 +94,7 @@ import {
   sincronizarCargoLiquidacionCc,
 } from './liquidacion-cuenta-corriente';
 import { ReceptorPadronService } from './receptor-padron.service';
+import { PROVEEDOR_TIPOS_FLETE } from '../../shared/util/proveedor-tipo';
 
 // DocTipo AFIP: 80=CUIT, 99=Consumidor Final
 // Tipos para los nuevos modelos Prisma hasta que se ejecute `prisma generate`
@@ -306,11 +307,16 @@ export class LiquidacionesService {
   async createLiquidacion(tenantId: string, userId: string, dto: CreateLiquidacionDto) {
     const config = await this.arcaConfig.findPublic(tenantId);
 
-    // Obtener el transportista y su comisionPct
+    // Obtener el transportista o intermediario y su comisionPct
     const transportista = await (this.prisma as PrismaAny).transportista.findFirst({
-      where: { id: dto.transportistaId, tenantId, tipo: 'transportista' },
+      where: {
+        id: dto.transportistaId,
+        tenantId,
+        tipo: { in: [...PROVEEDOR_TIPOS_FLETE] },
+      },
       select: {
         id: true,
+        tipo: true,
         condicionIva: true,
         pais: true,
         condicionTributaria: true,
@@ -318,7 +324,7 @@ export class LiquidacionesService {
       },
     });
     if (!transportista) {
-      throw new NotFoundException('Transportista no encontrado');
+      throw new NotFoundException('Transportista o intermediario no encontrado');
     }
     assertCondicionFiscalTransportista(transportista);
 
@@ -357,6 +363,11 @@ export class LiquidacionesService {
       tenantId,
       'emision-liquido-producto-arca',
     );
+    if (tieneLiquidoProductoArca && transportista.tipo === 'intermediario') {
+      throw new BadRequestException(
+        'Las liquidaciones a intermediarios no están habilitadas para empresas con emisión ARCA.',
+      );
+    }
     // Monotributista en empresa con ARCA o comprobante interno: liquidación manual, no se emite Líquido Producto.
     const numeroAutomatico = dto.numeroAutomatico === true;
     const manual =
@@ -981,6 +992,7 @@ export class LiquidacionesService {
         },
         transportista: {
           select: {
+            tipo: true,
             nombre: true,
             idFiscal: true,
             condicionIva: true,
@@ -1004,6 +1016,11 @@ export class LiquidacionesService {
     }
     if (liquidacion.estado === 'pendiente_anulacion') {
       throw new BadRequestException('La liquidación está pendiente de anulación');
+    }
+    if (liquidacion.transportista?.tipo === 'intermediario') {
+      throw new BadRequestException(
+        'Las liquidaciones a intermediarios no se emiten por ARCA.',
+      );
     }
     if (liquidacion.manual || esCondicionIvaMonotributo(liquidacion.transportista?.condicionIva)) {
       throw new BadRequestException(
@@ -2322,7 +2339,7 @@ export class LiquidacionesService {
     const rows = await this.prisma.liquidacion.findMany({
       where: { tenantId, ...(estado ? { estado } : {}) },
       include: {
-        transportista: { select: { id: true, nombre: true, idFiscal: true } },
+        transportista: { select: { id: true, nombre: true, idFiscal: true, tipo: true } },
         viajes: { select: { viajeId: true, subtotal: true, tnDestino: true } },
         conceptosLineas: { orderBy: { orden: 'asc' } },
         movimientosCc: MOVIMIENTO_CC_PAGO_SELECT,
@@ -2339,6 +2356,7 @@ export class LiquidacionesService {
         transportista: {
           select: {
             id: true,
+            tipo: true,
             nombre: true,
             idFiscal: true,
             condicionIva: true,

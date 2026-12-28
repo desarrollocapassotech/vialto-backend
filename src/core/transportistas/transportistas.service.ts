@@ -15,7 +15,13 @@ import {
 } from './dto/transportistas-paginated-query.dto';
 import { validarIdFiscal } from '../../shared/util/validar-id-fiscal';
 import { normalizarIdFiscal } from '../../shared/util/documento-unico.util';
-import { PROVEEDOR_TIPO_LABEL, type ProveedorTipo } from '../../shared/util/proveedor-tipo';
+import {
+  PROVEEDOR_TIPOS_FLETE,
+  PROVEEDOR_TIPO_LABEL,
+  assertIntermediarioHabilitadoParaTenant,
+  esProveedorTipoFlete,
+  type ProveedorTipo,
+} from '../../shared/util/proveedor-tipo';
 
 /** Para comparar categorías: sin mayúsculas, acentos ni espacios de más. */
 function claveCategoria(c: string): string {
@@ -36,15 +42,21 @@ function claveCategoria(c: string): string {
 export class TransportistasService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Sin `tipo` = solo transportistas (los selectores de siempre). */
+  /** Sin `tipo` = solo transportistas; `flete` = transportistas e intermediarios; `todos` = todos. */
   static whereFiltro(
     tenantId: string,
     filtro: { tipo?: string; activo?: 'true' | 'false' } = {},
   ): Prisma.TransportistaWhereInput {
     const tipo = filtro.tipo ?? 'transportista';
+    const tipoWhere: Prisma.TransportistaWhereInput =
+      tipo === 'todos'
+        ? {}
+        : tipo === 'flete'
+          ? { tipo: { in: [...PROVEEDOR_TIPOS_FLETE] } }
+          : { tipo };
     return {
       tenantId,
-      ...(tipo !== 'todos' ? { tipo } : {}),
+      ...tipoWhere,
       ...(filtro.activo !== undefined ? { activo: filtro.activo === 'true' } : {}),
     };
   }
@@ -206,9 +218,9 @@ export class TransportistasService {
   ) {
     if (actual === nuevo) return;
     const u = await this.usos(tenantId, id);
-    if (actual === 'transportista' && u.comoTransportista > 0) {
+    if (esProveedorTipoFlete(actual) && u.comoTransportista > 0) {
       throw new ConflictException(
-        'Este proveedor ya tiene viajes, liquidaciones, choferes o vehículos como transportista: no se le puede cambiar el tipo.',
+        'Este proveedor ya tiene viajes, liquidaciones, choferes o vehículos cargados: no se le puede cambiar el tipo.',
       );
     }
     if (actual === 'taller' && u.comoTaller > 0) {
@@ -225,6 +237,9 @@ export class TransportistasService {
     const idFiscal = normalizarIdFiscal(dto.idFiscal);
     await TransportistasService.assertIdFiscalDisponible(this.prisma, tenantId, idFiscal);
     const tipo = dto.tipo ?? 'transportista';
+    if (tipo === 'intermediario') {
+      await assertIntermediarioHabilitadoParaTenant(this.prisma, tenantId);
+    }
     const esTransportista = tipo === 'transportista';
     let categoria: string | null = null;
     if (tipo === 'otro') {
@@ -268,6 +283,9 @@ export class TransportistasService {
   async update(id: string, tenantId: string, dto: UpdateTransportistaDto) {
     const current = await this.findOne(id, tenantId);
     const tipo = dto.tipo ?? current.tipo;
+    if (tipo === 'intermediario' && current.tipo !== 'intermediario') {
+      await assertIntermediarioHabilitadoParaTenant(this.prisma, tenantId);
+    }
     await this.assertCambioTipoPermitido(tenantId, id, current.tipo, tipo);
     // Categoría: solo en tipo "otro", y siempre con nombre (no hay "otro sin especificar").
     // Activar/desactivar sin tocar el tipo no la pide, para no trabar datos viejos.

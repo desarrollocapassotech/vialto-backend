@@ -221,95 +221,100 @@ export class CuentaCorrienteService {
       hasta?: string;
     },
   ) {
-    const facturasConArca = await this.tieneEmisionFacturasArca(tenantId);
-    const rows = await this.prisma.movimientoCuentaCorriente.findMany({
-      where: {
-        tenantId,
-        ...(filtros.clienteId ? { clienteId: filtros.clienteId } : {}),
-        ...(filtros.proveedorId ? { proveedorId: filtros.proveedorId } : {}),
-        // "estado" es ambiguo a propósito: un cargo lo tiene en estadoDisponibilidad,
-        // un pago en estadoImputacion — filtrar por cualquiera de los dos cubre "mostrame
-        // todo lo pendiente" sin que el usuario tenga que saber cuál campo mirar.
-        ...(filtros.estado
-          ? { OR: [{ estadoDisponibilidad: filtros.estado }, { estadoImputacion: filtros.estado }] }
-          : {}),
-        ...(filtros.desde || filtros.hasta
-          ? {
-              fecha: {
-                ...(filtros.desde ? { gte: new Date(filtros.desde) } : {}),
-                ...(filtros.hasta ? { lte: new Date(filtros.hasta) } : {}),
-              },
-            }
-          : {}),
-      },
-      include: {
-        imputacionesComoCargo: { select: { importe: true } },
-        imputacionesComoPago: { select: { id: true, importe: true, cargoId: true } },
-        // VTO-431: vínculo entre el movimiento anulado y su crédito de anulación, para mostrarlos juntos.
-        anuladoPor: { select: { id: true, fecha: true } },
-        anulaMovimiento: { select: { id: true, fecha: true, concepto: true } },
-        // Clips de la columna Comprobante (mismo criterio que las grillas de Facturas y
-        // Liquidaciones): adjunto o PDF de ARCA, y el de su anulación.
-        factura: {
-          select: {
-            cae: true,
-            comprobanteUrl: true,
-            arcaEstado: true,
-            manual: true,
-            anulacionCae: true,
-            notaCreditoUrl: true,
-            // Columna Viaje (pedido de LSF, nov 2026).
-            viajes: {
-              where: { tenantId },
-              orderBy: { createdAt: 'asc' },
-              select: { numero: true, numeroIdentificacionPersonalizado: true },
-            },
-          },
+    // La consulta de la empresa (¿emite con ARCA?) va en paralelo con la de movimientos:
+    // un viaje menos a la base antes de responder (dic 2026, lentitud reportada por LSF).
+    const [facturasConArca, rows] = await Promise.all([
+      this.tieneEmisionFacturasArca(tenantId),
+      this.prisma.movimientoCuentaCorriente.findMany({
+        where: {
+          tenantId,
+          ...(filtros.clienteId ? { clienteId: filtros.clienteId } : {}),
+          ...(filtros.proveedorId ? { proveedorId: filtros.proveedorId } : {}),
+          // "estado" es ambiguo a propósito: un cargo lo tiene en estadoDisponibilidad,
+          // un pago en estadoImputacion — filtrar por cualquiera de los dos cubre "mostrame
+          // todo lo pendiente" sin que el usuario tenga que saber cuál campo mirar.
+          ...(filtros.estado
+            ? { OR: [{ estadoDisponibilidad: filtros.estado }, { estadoImputacion: filtros.estado }] }
+            : {}),
+          ...(filtros.desde || filtros.hasta
+            ? {
+                fecha: {
+                  ...(filtros.desde ? { gte: new Date(filtros.desde) } : {}),
+                  ...(filtros.hasta ? { lte: new Date(filtros.hasta) } : {}),
+                },
+              }
+            : {}),
         },
-        liquidacion: {
-          select: {
-            cbteNro: true,
-            comprobanteUrl: true,
-            estado: true,
-            anulacionMetodo: true,
-            anulacionCae: true,
-            anulacionManualComprobanteUrl: true,
-            viajes: {
-              where: { tenantId },
-              orderBy: { id: 'asc' },
-              select: {
-                viaje: { select: { numero: true, numeroIdentificacionPersonalizado: true } },
+        include: {
+          imputacionesComoCargo: { select: { importe: true } },
+          imputacionesComoPago: { select: { id: true, importe: true, cargoId: true } },
+          // VTO-431: vínculo entre el movimiento anulado y su crédito de anulación, para mostrarlos juntos.
+          // Del original de una anulación alcanza con `anulaMovimientoId` (columna del propio
+          // movimiento): el front no usa el objeto, así que no se trae (una consulta menos).
+          anuladoPor: { select: { id: true, fecha: true } },
+          // Clips de la columna Comprobante (mismo criterio que las grillas de Facturas y
+          // Liquidaciones): adjunto o PDF de ARCA, y el de su anulación.
+          factura: {
+            select: {
+              cae: true,
+              comprobanteUrl: true,
+              arcaEstado: true,
+              manual: true,
+              anulacionCae: true,
+              notaCreditoUrl: true,
+              // Columna Viaje (pedido de LSF, nov 2026).
+              viajes: {
+                where: { tenantId },
+                orderBy: { createdAt: 'asc' },
+                select: { numero: true, numeroIdentificacionPersonalizado: true },
               },
             },
           },
-        },
-        // Pago al transportista cargado desde un viaje.
-        viaje: { select: { numero: true, numeroIdentificacionPersonalizado: true } },
-        // Compra vinculada a viajes (opcional): reparto del neto por viaje.
-        viajesCompra: {
-          orderBy: { createdAt: 'asc' },
-          select: {
-            viajeId: true,
-            importe: true,
-            viaje: {
-              select: {
-                numero: true,
-                numeroIdentificacionPersonalizado: true,
-                fechaCarga: true,
-                origen: true,
-                destino: true,
-                cliente: { select: { nombre: true } },
+          liquidacion: {
+            select: {
+              cbteNro: true,
+              comprobanteUrl: true,
+              estado: true,
+              anulacionMetodo: true,
+              anulacionCae: true,
+              anulacionManualComprobanteUrl: true,
+              viajes: {
+                where: { tenantId },
+                orderBy: { id: 'asc' },
+                select: {
+                  viaje: { select: { numero: true, numeroIdentificacionPersonalizado: true } },
+                },
+              },
+            },
+          },
+          // Pago al transportista cargado desde un viaje.
+          viaje: { select: { numero: true, numeroIdentificacionPersonalizado: true } },
+          // Compra vinculada a viajes (opcional): reparto del neto por viaje.
+          viajesCompra: {
+            orderBy: { createdAt: 'asc' },
+            select: {
+              viajeId: true,
+              importe: true,
+              viaje: {
+                select: {
+                  numero: true,
+                  numeroIdentificacionPersonalizado: true,
+                  fechaCarga: true,
+                  origen: true,
+                  destino: true,
+                  cliente: { select: { nombre: true } },
+                },
               },
             },
           },
         },
-      },
-      // Por fecha del movimiento, más reciente primero (fecha del comprobante en
-      // facturas/liquidaciones, del pago en cobros/pagos; pedido de LSF, nov 2026). A igual
-      // fecha, orden de carga. Antes era solo orden de carga.
-      orderBy: [{ fecha: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-      take: 500,
-    });
+        // Por fecha del movimiento, más reciente primero (fecha del comprobante en
+        // facturas/liquidaciones, del pago en cobros/pagos; pedido de LSF, nov 2026). A igual
+        // fecha, orden de carga. Antes era solo orden de carga.
+        orderBy: [{ fecha: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+        take: 500,
+      }),
+    ]);
 
     // "Saldo" de la línea: lo que todavía no se resolvió de ESE movimiento puntual
     // (un cargo, cuánto le falta cobrar/pagar; un pago, cuánto le falta imputar) —

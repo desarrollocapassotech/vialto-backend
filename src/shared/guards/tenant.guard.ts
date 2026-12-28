@@ -5,6 +5,7 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { guardarModulosEnRequest } from './tenant-request-cache';
 
 /**
  * Si hay tenantId en el token, verifica que exista fila en `tenants`.
@@ -19,9 +20,11 @@ export class TenantGuard implements CanActivate {
     if (!auth?.tenantId) return true;
     if (auth.role === 'superadmin') return true;
 
+    // Trae también los módulos: el ModuleGuard que corre después los toma del request y
+    // no vuelve a consultar la empresa (una consulta menos por pedido, dic 2026).
     const tenant = await this.prisma.tenant.findUnique({
       where: { clerkOrgId: auth.tenantId },
-      select: { clerkOrgId: true },
+      select: { clerkOrgId: true, modules: true },
     });
 
     if (!tenant) {
@@ -30,6 +33,7 @@ export class TenantGuard implements CanActivate {
       );
     }
 
+    guardarModulosEnRequest(context.switchToHttp().getRequest(), tenant.clerkOrgId, tenant.modules);
     return true;
   }
 }

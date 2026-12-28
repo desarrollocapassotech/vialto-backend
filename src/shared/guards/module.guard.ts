@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { PrismaService } from '../prisma/prisma.service';
 import { MODULE_KEY } from '../decorators/require-module.decorator';
 import { tieneAlgunModulo } from '../util/tenant-modules.util';
+import { modulosDelRequest } from './tenant-request-cache';
 
 @Injectable()
 export class ModuleGuard implements CanActivate {
@@ -30,12 +31,17 @@ export class ModuleGuard implements CanActivate {
     const { tenantId } = auth;
     if (!tenantId) throw new ForbiddenException('Tenant no identificado');
 
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { clerkOrgId: tenantId },
-      select: { modules: true },
-    });
+    // Si el TenantGuard ya leyó la empresa en este mismo pedido, se reusan sus módulos.
+    const modules =
+      modulosDelRequest(context.switchToHttp().getRequest(), tenantId) ??
+      (
+        await this.prisma.tenant.findUnique({
+          where: { clerkOrgId: tenantId },
+          select: { modules: true },
+        })
+      )?.modules;
 
-    const tieneAlguno = tieneAlgunModulo(tenant?.modules, requiredModules);
+    const tieneAlguno = tieneAlgunModulo(modules, requiredModules);
     if (!tieneAlguno) {
       throw new ForbiddenException(`Se requiere alguno de los módulos: ${requiredModules.join(', ')}`);
     }

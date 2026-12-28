@@ -2359,6 +2359,7 @@ export class LiquidacionesService {
                 fechaDescarga: true,
                 origen: true,
                 destino: true,
+                observaciones: true,
                 cantidadTransportista: true,
                 precioUnitarioTransportista: true,
                 precioTransportistaExterno: true,

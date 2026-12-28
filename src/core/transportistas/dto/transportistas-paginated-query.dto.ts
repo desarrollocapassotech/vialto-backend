@@ -2,13 +2,13 @@ import { IsIn, IsOptional, IsString } from 'class-validator';
 import { PaginationQueryDto } from '../../../shared/dto/pagination-query.dto';
 import { PROVEEDOR_TIPOS } from '../../../shared/util/proveedor-tipo';
 
-export const PROVEEDOR_TIPO_FILTRO = [...PROVEEDOR_TIPOS, 'todos'] as const;
+export const PROVEEDOR_TIPO_FILTRO = [...PROVEEDOR_TIPOS, 'flete', 'todos'] as const;
 export type ProveedorTipoFiltro = (typeof PROVEEDOR_TIPO_FILTRO)[number];
 
 /**
- * Filtro de proveedores para los listados. Sin `tipo` = solo transportistas: así todos
- * los selectores de siempre (viajes, choferes, vehículos, liquidaciones) siguen sin
- * cambios. Base de datos y Cuenta corriente piden `tipo=todos`.
+ * Filtro de proveedores para los listados. Sin `tipo` = solo transportistas (Choferes y
+ * Vehículos siguen sin cambios); `tipo=flete` = transportistas e intermediarios (Viajes y
+ * Liquidaciones); `tipo=todos` = todos (Base de datos y Cuenta corriente).
  */
 export class ProveedoresFiltroQueryDto {
   @IsOptional()

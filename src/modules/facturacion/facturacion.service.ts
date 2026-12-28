@@ -79,6 +79,7 @@ type ViajeSnap = {
   fechaCarga: Date | null;
   origen: string | null;
   destino: string | null;
+  observaciones?: string | null;
   etapa?: string;
   facturacionEstado: string;
   monto: number | null;
@@ -369,6 +370,7 @@ export class FacturacionService {
           fechaCarga: cv.viaje.fechaCarga,
           origen: cv.origen ?? cv.viaje.origen,
           destino: cv.destino ?? cv.viaje.destino,
+          observaciones: cv.viaje.observaciones ?? null,
           facturacionEstado: cv.facturacionEstado ?? cv.viaje.facturacionEstado,
           monto: cv.monto ?? cv.viaje.monto,
           monedaMonto: cv.monedaMonto ?? cv.viaje.monedaMonto,
@@ -422,6 +424,7 @@ export class FacturacionService {
             fechaCarga: v.fechaCarga ? v.fechaCarga.toISOString() : null,
             origen: v.origen,
             destino: v.destino,
+            observaciones: v.observaciones ?? null,
             monto: v.monto,
             monedaMonto: v.monedaMonto,
             cantidadFactura: v.cantidadFactura,
@@ -746,6 +749,7 @@ export class FacturacionService {
     fechaCarga: true,
     origen: true,
     destino: true,
+    observaciones: true,
     facturacionEstado: true,
     monto: true,
     monedaMonto: true,

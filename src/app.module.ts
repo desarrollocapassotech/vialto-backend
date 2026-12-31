@@ -32,6 +32,7 @@ import { OdometroModule } from './core/odometro/odometro.module';
 import { NotificacionesModule } from './modules/notificaciones/notificaciones.module';
 import { LeadsModule } from './core/leads/leads.module';
 import { AutoservicioModule } from './core/autoservicio/autoservicio.module';
+import { PanelResumenModule } from './core/panel-resumen/panel-resumen.module';
 
 @Module({
   imports: [
@@ -67,6 +68,7 @@ import { AutoservicioModule } from './core/autoservicio/autoservicio.module';
     NotificacionesModule,
     LeadsModule,
     AutoservicioModule,
+    PanelResumenModule,
   ],
   controllers: [HealthController],
 })
